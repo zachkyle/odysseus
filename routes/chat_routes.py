@@ -2540,7 +2540,7 @@ def setup_chat_routes(
             is_youtube_summary_request(message) and raw_temperature in (None, "")
         )
         if _youtube_summary_low_temp:
-            temperature_override = 0.2
+            temperature_override = 0.0
         incognito = str(form_data.get("incognito", "")).lower() == "true"
         plan_mode = str(form_data.get("plan_mode") or (body or {}).get("plan_mode") or "").lower() == "true"
         chat_mode = str(form_data.get("mode", "")).lower()  # 'chat' or 'agent'
@@ -2816,7 +2816,7 @@ def setup_chat_routes(
             if getattr(sess, "temperature_override", None) is not None:
                 temperature_override = float(sess.temperature_override)
             if _youtube_summary_low_temp:
-                temperature_override = 0.2
+                temperature_override = 0.0
             # A resumed session may omit workspace/cwd from the new request.
             # Restore the persisted session workspace only after ownership and
             # session loading, while preserving an explicit request value.
@@ -4069,6 +4069,11 @@ def setup_chat_routes(
             # Foreground Chat and Agent requests share one explicit owner-aware
             # policy. Strict mode is the default; legacy values are unrelated.
             _foreground_policy = foreground_policy
+            if is_youtube_summary_request(message):
+                # This turn uses prefetched local evidence. A provider failure
+                # must not move it to a hosted fallback endpoint.
+                from src.foreground_model_routing import ForegroundModelPolicy
+                _foreground_policy = ForegroundModelPolicy(enabled=False)
             _foreground_candidates = build_foreground_model_candidates(
                 sess.endpoint_url,
                 sess.model,
