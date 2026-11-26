@@ -661,6 +661,20 @@ ANTHROPIC_MODELS = [
 ]
 
 
+def _is_local_ollama_host(parsed) -> bool:
+    """Return whether a parsed URL points at a local Ollama listener.
+
+    The Docker bridge address and port 11435 are included because Odysseus
+    reaches the host Ollama service through that port from inside the app
+    container.
+    """
+    host = (parsed.hostname or "").lower()
+    return (
+        host in {"localhost", "127.0.0.1", "0.0.0.0", "::1", "host.docker.internal"}
+        or parsed.port in {11434, 11435}
+    )
+
+
 def _is_ollama_native_url(url: str) -> bool:
     """Return True for native Ollama API URLs, including Ollama Cloud."""
     try:
@@ -668,14 +682,14 @@ def _is_ollama_native_url(url: str) -> bool:
     except Exception as e:
         logger.warning("Failed to parse URL for Ollama detection", exc_info=e)
         return False
-    host = parsed.hostname or ""
     path = (parsed.path or "").rstrip("/")
     if _host_match(url, "ollama.com"):
         return True
     if path.startswith("/v1"):
         return False
-    local_ollama_host = host in {"localhost", "127.0.0.1", "0.0.0.0", "::1"} or parsed.port == 11434
-    return local_ollama_host and (path == "" or path == "/api" or path.startswith("/api/"))
+    return _is_local_ollama_host(parsed) and (
+        path == "" or path == "/api" or path.startswith("/api/")
+    )
 
 
 def _is_ollama_openai_compat_url(url: str) -> bool:
@@ -690,10 +704,8 @@ def _is_ollama_openai_compat_url(url: str) -> bool:
         parsed = urlparse(url or "")
     except Exception:
         return False
-    host = parsed.hostname or ""
     path = (parsed.path or "").rstrip("/")
-    local_ollama_host = host in {"localhost", "127.0.0.1", "0.0.0.0", "::1"} or parsed.port == 11434
-    return local_ollama_host and (path == "/v1" or path.startswith("/v1/"))
+    return _is_local_ollama_host(parsed) and (path == "/v1" or path.startswith("/v1/"))
 
 
 def _ollama_api_root(url: str) -> str:
@@ -711,6 +723,9 @@ def _ollama_api_root(url: str) -> str:
         return url
     if path == "":
         return url + "/api"
+    if _is_local_ollama_host(parsed) and (path == "/v1" or path.startswith("/v1/")):
+        root = f"{parsed.scheme}://{parsed.netloc}" if parsed.scheme and parsed.netloc else "http://localhost"
+        return root.rstrip("/") + "/api"
     if _host_match(url, "ollama.com"):
         root = f"{parsed.scheme}://{parsed.netloc}" if parsed.scheme and parsed.netloc else "https://ollama.com"
         return root.rstrip("/") + "/api"
@@ -839,6 +854,7 @@ def _build_ollama_payload(
     stream: bool = False,
     tools: Optional[List[Dict]] = None,
     num_ctx: Optional[int] = None,
+    thinking_mode: Optional[str] = None,
 ) -> Dict:
     """Build the JSON payload for Ollama's /api/chat endpoint.
 
@@ -865,6 +881,7 @@ def _build_ollama_payload(
         options["num_ctx"] = num_ctx
     if options:
         payload["options"] = options
+    _apply_native_ollama_thinking_mode(payload, model, thinking_mode)
     if tools:
         payload["tools"] = _alias_harmony_tools(tools, model)
     return payload
@@ -1201,6 +1218,41 @@ def _normalize_thinking_mode(value: Optional[str]) -> str:
     return mode if mode in {"on", "off"} else ""
 
 
+def _local_ollama_native_target(
+    url: str,
+    model: str,
+    thinking_mode: Optional[str],
+) -> Optional[str]:
+    """Return a native Ollama URL when thinking control needs it.
+
+    Ollama's OpenAI-compatible /v1 surface ignores the ``think`` switch on
+    thinking models such as qwen3.5. The native /api/chat surface honors it.
+    Use the native surface only for local Ollama URLs and only for models that
+    expose thinking control.
+    """
+    if not _normalize_thinking_mode(thinking_mode):
+        return None
+    if not _is_ollama_openai_compat_url(url):
+        return None
+    if not (_supports_thinking(model) or _is_odysseus_qwen_tool_router_model(model)):
+        return None
+    return _normalize_ollama_url(url)
+
+
+def _apply_native_ollama_thinking_mode(
+    payload: Dict,
+    model: str,
+    thinking_mode: Optional[str],
+) -> None:
+    """Set the native Ollama ``think`` switch for thinking-capable models."""
+    mode = _normalize_thinking_mode(thinking_mode)
+    if not mode:
+        return
+    if not (_supports_thinking(model) or _is_odysseus_qwen_tool_router_model(model)):
+        return
+    payload["think"] = mode == "on"
+
+
 def _apply_local_qwen_thinking_mode(
     payload: Dict,
     url: str,
@@ -1251,7 +1303,14 @@ def _apply_hosted_thinking_mode(
 def _openrouter_requires_reasoning(model: str) -> bool:
     """Return whether OpenRouter exposes a model as reasoning-mandatory."""
     model_id = str(model or "").strip().lower().split(":", 1)[0]
-    return model_id == "x-ai/grok-4.5" or model_id == "grok-4.5"
+    leaf = model_id.rsplit("/", 1)[-1]
+    if model_id == "x-ai/grok-4.5" or model_id == "grok-4.5":
+        return True
+    # The free router can select a reasoning-mandatory upstream. Sending an
+    # explicit disable then returns HTTP 400, so leave the field unset.
+    if model_id == "openrouter/free":
+        return True
+    return bool(re.search(r"(?:^|[-_])reasoning(?:$|[-_])", leaf))
 
 
 def _apply_local_generation_stability(payload: Dict, url: str, model: str) -> None:
@@ -2316,6 +2375,12 @@ def llm_call(url: str, model: str, messages: List[Dict], temperature: float = LL
         messages_copy = non_sys
 
     provider = _detect_provider(url)
+    native_ollama_target = _local_ollama_native_target(url, model, thinking_mode)
+    if native_ollama_target:
+        provider = "ollama"
+        h = {"Content-Type": "application/json"}
+        if isinstance(headers, dict):
+            h.update(headers)
     cache_key = _get_cache_key(
         url, model, messages_copy, temperature, max_tokens, headers=headers,
         thinking_mode=thinking_mode, reasoning_effort=reasoning_effort,
@@ -2330,10 +2395,11 @@ def llm_call(url: str, model: str, messages: List[Dict], temperature: float = LL
         h = _build_anthropic_headers(headers)
         payload = _build_anthropic_payload(model, messages_copy, temperature, max_tokens)
     elif provider == "ollama":
-        target_url = _normalize_ollama_url(url)
+        target_url = native_ollama_target or _normalize_ollama_url(url)
         payload = _build_ollama_payload(
             model, messages_copy, temperature, max_tokens,
             stream=False, num_ctx=get_context_length(url, model),
+            thinking_mode=thinking_mode,
         )
     else:
         target_url = _normalize_openai_chat_url(url)
@@ -2619,6 +2685,9 @@ async def llm_call_async(
 ) -> str | tuple[str, str]:
     """Asynchronous LLM call using httpx with connection pooling, timeout, retry logic, and performance logging."""
     provider = _detect_provider(url)
+    native_ollama_target = _local_ollama_native_target(url, model, thinking_mode)
+    if native_ollama_target:
+        provider = "ollama"
     messages_copy = _sanitize_llm_messages(messages)
 
     # Consolidate multiple system messages into one at the start.
@@ -2732,13 +2801,14 @@ async def llm_call_async(
         h = _build_anthropic_headers(headers)
         payload = _build_anthropic_payload(model, messages_copy, temperature, max_tokens)
     elif provider == "ollama":
-        target_url = _normalize_ollama_url(url)
+        target_url = native_ollama_target or _normalize_ollama_url(url)
         h = {"Content-Type": "application/json"}
         if headers:
             h.update(headers)
         payload = _build_ollama_payload(
             model, messages_copy, temperature, max_tokens,
             stream=False, num_ctx=get_context_length(url, model),
+            thinking_mode=thinking_mode,
         )
     else:
         target_url = _normalize_openai_chat_url(url)
@@ -2919,7 +2989,14 @@ async def llm_call_async(
                 f"POST {target_url} could not be configured: {e}",
             )
 
-def _stream_target_url(url: str) -> str:
+def _stream_target_url(
+    url: str,
+    model: Optional[str] = None,
+    thinking_mode: Optional[str] = None,
+) -> str:
+    native_ollama_target = _local_ollama_native_target(url, model, thinking_mode)
+    if native_ollama_target:
+        return native_ollama_target
     provider = _detect_provider(url)
     if provider == "anthropic":
         return _normalize_anthropic_url(url)
@@ -2936,7 +3013,7 @@ async def stream_llm(url: str, model: str, messages: List[Dict], temperature: fl
                      tools: Optional[List[Dict]] = None, session_id: Optional[str] = None,
                      tool_choice_none: bool = False, workload: str = "foreground",
                      thinking_mode: Optional[str] = None, reasoning_effort: Optional[str] = None):
-    target_url = _stream_target_url(url)
+    target_url = _stream_target_url(url, model, thinking_mode)
     async with _local_model_slot(target_url, model, workload):
         async for chunk in _stream_llm_inner(
             url,
@@ -2972,6 +3049,9 @@ async def _stream_llm_inner(url: str, model: str, messages: List[Dict], temperat
       - data: [DONE]                       — end of stream
     """
     provider = _detect_provider(url)
+    native_ollama_target = _local_ollama_native_target(url, model, thinking_mode)
+    if native_ollama_target:
+        provider = "ollama"
     messages_copy = _sanitize_llm_messages(messages)
 
     # Consolidate multiple system messages into one at the start.
@@ -2993,13 +3073,14 @@ async def _stream_llm_inner(url: str, model: str, messages: List[Dict], temperat
         h = _build_anthropic_headers(headers)
         payload = _build_anthropic_payload(model, messages_copy, temperature, max_tokens, stream=True, tools=tools)
     elif provider == "ollama":
-        target_url = _normalize_ollama_url(url)
+        target_url = native_ollama_target or _normalize_ollama_url(url)
         h = {"Content-Type": "application/json"}
         if headers:
             h.update(headers)
         payload = _build_ollama_payload(
             model, messages_copy, temperature, max_tokens,
             stream=True, tools=tools, num_ctx=get_context_length(url, model),
+            thinking_mode=thinking_mode,
         )
     elif provider == "chatgpt-subscription":
         target_url = _normalize_chatgpt_subscription_url(url)

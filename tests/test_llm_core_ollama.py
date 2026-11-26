@@ -322,3 +322,29 @@ def test_stream_llm_threads_discovered_num_ctx(monkeypatch):
     assert seen["num_ctx"] == 32768
     assert seen["stream"] is True
     assert out  # we got the SSE error chunk
+
+
+def test_local_openai_compat_url_maps_to_native_chat_url():
+    url = "http://host.docker.internal:11435/v1/chat/completions"
+    assert llm_core._ollama_api_root(url) == "http://host.docker.internal:11435/api"
+    assert llm_core._normalize_ollama_url(url) == "http://host.docker.internal:11435/api/chat"
+
+
+def test_thinking_off_uses_native_ollama_transport():
+    url = "http://host.docker.internal:11435/v1/chat/completions"
+    expected = "http://host.docker.internal:11435/api/chat"
+    assert llm_core._local_ollama_native_target(url, "qwen3.5:4b", "off") == expected
+    assert llm_core._stream_target_url(url, "qwen3.5:4b", "off") == expected
+    assert llm_core._stream_target_url(url, "qwen3.5:4b", None) == url
+
+
+def test_native_ollama_payload_disables_thinking():
+    payload = llm_core._build_ollama_payload(
+        "qwen3.5:4b",
+        [{"role": "user", "content": "Say OK"}],
+        0.2,
+        64,
+        stream=True,
+        thinking_mode="off",
+    )
+    assert payload["think"] is False

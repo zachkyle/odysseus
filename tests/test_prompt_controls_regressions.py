@@ -37,6 +37,25 @@ def test_openrouter_does_not_disable_mandatory_grok_45_reasoning():
     assert "reasoning" not in payload
 
 
+def test_openrouter_does_not_disable_mandatory_nemotron_reasoning():
+    payload = {"reasoning": {"effort": "none"}}
+    llm_core._apply_hosted_thinking_mode(
+        payload,
+        "openrouter",
+        "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+        "off",
+    )
+    assert "reasoning" not in payload
+
+
+def test_openrouter_free_router_does_not_disable_reasoning():
+    payload = {"reasoning": {"effort": "none"}}
+    llm_core._apply_hosted_thinking_mode(
+        payload, "openrouter", "openrouter/free", "off"
+    )
+    assert "reasoning" not in payload
+
+
 def test_stream_transport_only_keeps_required_protocol_reasoning_when_off():
     import ast
     source = open(llm_core.__file__, encoding="utf-8").read()

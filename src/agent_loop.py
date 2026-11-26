@@ -19049,7 +19049,11 @@ def _web_search_requested_unit_postprocess(user_text: str, answer: str) -> str:
     return text
 
 
-def _web_search_date_only_postprocess(user_text: str, answer: str) -> str:
+def _web_search_date_only_postprocess(
+    user_text: str,
+    answer: str,
+    evidence: str = "",
+) -> str:
     """Return only the date when the user explicitly asks for the date only."""
     text = str(answer or "").strip()
     user = str(user_text or "")
@@ -19062,9 +19066,32 @@ def _web_search_date_only_postprocess(user_text: str, answer: str) -> str:
     ):
         return text
     match = re.search(r"\b(\d{4}-\d{2}-\d{2})\b", text)
-    if match:
-        return match.group(1)
-    return text
+    if not match:
+        match = re.search(r"\b(\d{4}-\d{2}-\d{2})\b", str(evidence or ""))
+    return match.group(1) if match else text
+
+
+def _web_search_date_only_evidence_failure(
+    user_text: str,
+    answer: str,
+    evidence: str,
+) -> bool:
+    """Return whether a failed answer has a date in the returned evidence."""
+    user = str(user_text or "")
+    if not re.search(
+        r"\b(?:date\s+only|only\s+(?:the\s+)?date|date\s+alone)\b",
+        user,
+        re.IGNORECASE,
+    ):
+        return False
+    if not re.search(r"\b\d{4}-\d{2}-\d{2}\b", str(evidence or "")):
+        return False
+    return bool(re.search(
+        r"\b(?:unable|could\s+not|couldn'?t|did\s+not|didn'?t|failed\s+to)\b"
+        r".{0,120}\b(?:retrieve|find|get|search|web|date|answer|source)\b",
+        str(answer or ""),
+        re.IGNORECASE | re.DOTALL,
+    ))
 
 
 def _looks_like_web_source_dump(text: str) -> bool:
@@ -27110,6 +27137,7 @@ async def stream_agent_loop(
                     full_response = _web_search_date_only_postprocess(
                         _web_search_user_text,
                         full_response,
+                        _last_web_search_output,
                     )
                     yield f'data: {json.dumps({"type": "final_response", "content": full_response})}\n\n'
                     return
@@ -27265,6 +27293,7 @@ async def stream_agent_loop(
                         full_response = _web_search_date_only_postprocess(
                             _web_search_user_text or _last_user,
                             full_response,
+                            _combined_fallback_output,
                         )
                         yield f'data: {json.dumps({"type": "final_response", "content": full_response})}\n\n'
                         return
@@ -37603,6 +37632,11 @@ async def stream_agent_loop(
                 full_response,
                 re.IGNORECASE,
             )
+            or _web_search_date_only_evidence_failure(
+                _web_search_user_text,
+                full_response,
+                _last_web_search_output,
+            )
         )
     ):
         try:
@@ -37657,6 +37691,7 @@ async def stream_agent_loop(
             full_response = _web_search_date_only_postprocess(
                 _web_search_user_text,
                 _web_model_summary,
+                _last_web_search_output,
             )
             yield f"data: {json.dumps({'type': 'final_response', 'content': full_response})}\n\n"
     # Native tool models sometimes stop immediately after one or more
@@ -37978,6 +38013,7 @@ async def stream_agent_loop(
         full_response = _web_search_date_only_postprocess(
             _web_search_user_text,
             full_response,
+            _last_web_search_output,
         )
 
     if tool_events and full_response.strip():
