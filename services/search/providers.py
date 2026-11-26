@@ -172,10 +172,10 @@ _SOFTWARE_RELEASE_HINTS = (
     "package",
 )
 
-# Verified with the pinned September SearXNG adapters. Bing can return unrelated
-# pages as successful results; do not prefer it over working general engines.
-# Deployments can override this via SEARXNG_GENERAL_ENGINES.
-_GENERAL_ENGINES = os.environ.get("SEARXNG_GENERAL_ENGINES", "google,brave,duckduckgo")
+# This self-hosted SearXNG instance currently gets rate limits or CAPTCHAs from
+# Google, Brave, and DuckDuckGo. Bing and Yandex answer the same queries without
+# an account or key. Deployments can override this via SEARXNG_GENERAL_ENGINES.
+_GENERAL_ENGINES = os.environ.get("SEARXNG_GENERAL_ENGINES", "bing,yandex")
 
 
 def searxng_search_api(query: str, count: Optional[int] = None, categories: str = "general",

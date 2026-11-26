@@ -1204,7 +1204,12 @@ async def build_chat_context(
 
     # YouTube transcripts
     for transcript in preprocessed.youtube_transcripts:
-        preface.append(untrusted_context_message("youtube transcript", transcript))
+        yt_evidence = untrusted_context_message("youtube transcript", transcript)
+        # Keep current-turn video evidence intact on small-context models.
+        # Generic tail trimming used to cut the middle out of transcripts and
+        # comments, so the model summarized a URL it could not read.
+        yt_evidence["_protected"] = True
+        preface.append(yt_evidence)
     for source in youtube_prefetch_sources(
         preprocessed.text_for_context, preprocessed.youtube_transcripts
     ):

@@ -98,7 +98,8 @@ from src.tool_execution import AgentExecutionBridge, bind_execution_bridge
 from src.agent_runtime.authority import is_internal_tool_request, request_authority_for_http
 from src.agent_runtime.runtime_selection import uses_compact_preview_runtime
 from src.turn_contract import (
-    FAMILY_TOOLS, bind_turn_contract, preserve_bound_editor_selected_tools,
+    FAMILY_TOOLS, bind_turn_contract, is_youtube_summary_request,
+    preserve_bound_editor_selected_tools,
     requested_capabilities, resolve_turn_contract,
     requests_independent_web_source, requires_external_web_verification,
     selected_tools_for_request,
@@ -184,19 +185,34 @@ def _native_runtime_requires_local_browser(client_runtime_context):
     )
 
 
+def _date_only_answer(user_text: object, content: str) -> str:
+    """Return only the date when the user explicitly asks for the date only."""
+    user = str(user_text or "")
+    if not re.search(
+        r"\b(?:date\s+only|only\s+(?:the\s+)?date|date\s+alone)\b",
+        user,
+        re.IGNORECASE,
+    ):
+        return content
+    match = re.search(r"\b(\d{4}-\d{2}-\d{2})\b", content)
+    return match.group(1) if match else content
+
+
 class _AgentRenderState:
     """Track replacement snapshots versus resumed synthesis at the SSE boundary."""
 
-    def __init__(self):
+    def __init__(self, user_text=""):
         self.owner = "streamed"
         self.content = ""
         self.replaced_turn = False
+        self.user_text = user_text
 
     def consume(self, event):
         event = dict(event)
         if event.get("type") == "final_response":
             from routes.chat_helpers import clean_thinking_for_save as _clean_thinking
             content = str(event.get("content") or event.get("delta") or "")
+            content = _date_only_answer(self.user_text, content)
             visible, _ = _clean_thinking(content)
             self.content = visible or content
             if self.content != content:
@@ -206,6 +222,7 @@ class _AgentRenderState:
             self.replaced_turn = True
             event["replacement_scope"] = "turn"
         elif event.get("delta") and not event.get("thinking"):
+            event["delta"] = _date_only_answer(self.user_text, event["delta"])
             if self.owner == "structured":
                 # final_response can be intermediate. A later model synthesis
                 # replaces it instead of being dropped or concatenated with it.
@@ -2517,6 +2534,13 @@ def setup_chat_routes(
                 temperature_override = min(2.0, max(0.0, float(raw_temperature)))
             except (TypeError, ValueError):
                 raise HTTPException(400, "temperature must be a number between 0 and 2")
+        # A bounded YouTube summary has one correct evidence source. A low
+        # temperature stops the local model from adding facts from memory.
+        _youtube_summary_low_temp = (
+            is_youtube_summary_request(message) and raw_temperature in (None, "")
+        )
+        if _youtube_summary_low_temp:
+            temperature_override = 0.2
         incognito = str(form_data.get("incognito", "")).lower() == "true"
         plan_mode = str(form_data.get("plan_mode") or (body or {}).get("plan_mode") or "").lower() == "true"
         chat_mode = str(form_data.get("mode", "")).lower()  # 'chat' or 'agent'
@@ -2791,6 +2815,8 @@ def setup_chat_routes(
             reasoning_effort = validate_reasoning_effort(sess.model, reasoning_effort)
             if getattr(sess, "temperature_override", None) is not None:
                 temperature_override = float(sess.temperature_override)
+            if _youtube_summary_low_temp:
+                temperature_override = 0.2
             # A resumed session may omit workspace/cwd from the new request.
             # Restore the persisted session workspace only after ownership and
             # session loading, while preserving an explicit request value.
@@ -2920,6 +2946,17 @@ def setup_chat_routes(
                 raise HTTPException(
                     400,
                     "No model selected for this chat. Open the model picker and choose one before sending.",
+                )
+            # A YouTube summary uses prefetched evidence and no tools. Route
+            # only this bounded task to the stronger local model so it stays
+            # grounded; leave the global default model unchanged.
+            if (
+                is_youtube_summary_request(message)
+                and getattr(sess, "model", "") == "local-fast-chat-0p5b-pinned-20261126"
+            ):
+                sess.model = "local-fast-chat-1p5b-pinned-20261126"
+                selected_endpoint_id = (
+                    getattr(sess, "endpoint_id", None) or selected_endpoint_id
                 )
             if not (getattr(sess, "endpoint_url", "") or "").strip():
                 raise HTTPException(400, "Selected model endpoint is not configured")
@@ -4025,7 +4062,7 @@ def setup_chat_routes(
                 yield f"data: {json.dumps({'type': 'context_trimmed', 'data': {'context_length': ctx.context_length, 'messages_before': ctx.context_messages_before_trim, 'messages_after': ctx.context_messages_after_trim, 'tokens_before': ctx.context_tokens_before_trim, 'tokens_after': ctx.context_tokens_after_trim}})}\n\n"
 
             full_response = ""
-            _render_state = _AgentRenderState()
+            _render_state = _AgentRenderState(message)
             thinking_response = ""
             last_metrics = None
 
@@ -4834,8 +4871,9 @@ def setup_chat_routes(
                                         ),
                                         "",
                                     )
-                                    _saveable_no_tool_response = (
-                                        _visible_response_text_for_save(full_response) or _metrics_fallback_response
+                                    _saveable_no_tool_response = _date_only_answer(
+                                        message,
+                                        _visible_response_text_for_save(full_response) or _metrics_fallback_response,
                                     )
                                     if (
                                         (
@@ -4887,6 +4925,10 @@ def setup_chat_routes(
                                     or _final_round_text
                                     or "Done."
                                 )
+                                _date_only_response = _date_only_answer(message, _response_to_save)
+                                if _date_only_response != _response_to_save:
+                                    _response_to_save = _date_only_response
+                                    yield f"data: {json.dumps({'type': 'final_response', 'content': _response_to_save})}\n\n"
                                 if _response_to_save and _round_texts:
                                     for _idx in range(len(_round_texts) - 1, -1, -1):
                                         if _visible_response_text_for_save(_round_texts[_idx]):

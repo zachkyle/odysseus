@@ -1012,6 +1012,29 @@ def _routing_email_scope(message: str) -> str:
     )
 
 
+def is_youtube_summary_request(message: str) -> bool:
+    """True for a bounded summarize request that uses prefetched video evidence."""
+    raw_text = str(message or "").strip()
+    return bool(
+        re.search(
+            r"https?://(?:www\.)?(?:youtube\.com|youtu\.be)/",
+            raw_text,
+            re.I,
+        )
+        and re.search(
+            r"\b(?:summar(?:ize|ise)|recap|explain|describe|key\s+points)\b",
+            raw_text,
+            re.I,
+        )
+        and not re.search(
+            r"\b(?:email|send|save|create|add|schedule|download|"
+            r"search\s+(?:the\s+)?web|web\s+search|browse|find|latest)\b",
+            raw_text,
+            re.I,
+        )
+    )
+
+
 def selected_tools_for_request(message: str) -> frozenset[str] | None:
     """Narrow only a complete, explicit operation; None retains family scope.
 
@@ -1021,6 +1044,11 @@ def selected_tools_for_request(message: str) -> frozenset[str] | None:
     message = _routing_email_scope(editor_request_instructions(message))
     raw_text = str(message or "").strip()
     if inline_text_transformation(raw_text):
+        return frozenset()
+    # A YouTube summary uses evidence already fetched by the chat route. The
+    # model only needs to write an answer; sending six tool schemas on a small
+    # local model consumed its context and produced empty or crossed answers.
+    if is_youtube_summary_request(raw_text):
         return frozenset()
     text = _normalize_request_lead(message)
     if re.search(

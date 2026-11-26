@@ -421,6 +421,27 @@ def trim_for_context(messages: List[Dict], context_length: int, reserve_tokens: 
             if convo_msgs[idx].get("role") == "user":
                 latest_user_idx = idx
                 break
+    # Keep prefetched YouTube evidence inside the protected tail. Without this,
+    # oversized transcripts are treated as old context and dropped before the
+    # current request, so the model summarizes a URL it never saw.
+    def _is_youtube_evidence(message: Dict) -> bool:
+        if not isinstance(message, dict) or message.get("role") != "user":
+            return False
+        metadata = message.get("metadata") or {}
+        return metadata.get("source") == "youtube transcript"
+
+    first_youtube_idx = -1
+    for idx, message in enumerate(convo_msgs):
+        if _is_youtube_evidence(message):
+            first_youtube_idx = idx
+            break
+    if first_youtube_idx >= 0:
+        latest_user_idx = (
+            min(latest_user_idx, first_youtube_idx)
+            if latest_user_idx >= 0
+            else first_youtube_idx
+        )
+
     if latest_user_idx >= 0:
         current_tail = convo_msgs[latest_user_idx:]
         prior_convo = convo_msgs[:latest_user_idx]

@@ -836,11 +836,88 @@ def _provider_friendly_query(query: str) -> str:
 
 
 # ----------------------------------------------------------------------
+# Keyless current-time lookup
+# ----------------------------------------------------------------------
+_TIME_LOOKUP_TOPIC_TERMS = {
+    "weather", "forecast", "news", "stock", "price", "sport", "score",
+    "flight", "traffic", "election", "historical", "history", "birthday",
+}
+
+
+def _is_current_utc_time_lookup(query: str) -> bool:
+    """True only for a direct current date/time request without another topic."""
+    text = re.sub(r"[_-]+", " ", str(query or "")).casefold()
+    words = set(re.findall(r"[a-z0-9]+", text))
+    if not (words & {"current", "now", "today"}):
+        return False
+    if not (words & {"date", "time", "utc"}):
+        return False
+    return not (words & _TIME_LOOKUP_TOPIC_TERMS)
+
+
+def _timefoo_utc_result(query: str) -> Optional[dict]:
+    """Get the current UTC instant from a keyless public time API."""
+    if not _is_current_utc_time_lookup(query):
+        return None
+    url = "https://time.foo/api/v1/now?format=iso&tz=UTC"
+    try:
+        response = httpx.get(
+            url,
+            headers={"User-Agent": "Odysseus-local-search/1.0"},
+            timeout=8,
+        )
+        response.raise_for_status()
+        payload = response.json()
+        if not payload.get("ok"):
+            return None
+        value = str(payload.get("value") or "")
+        utc = str(payload.get("utc") or value)
+        if not re.match(r"^\d{4}-\d{2}-\d{2}T", value):
+            return None
+        date = value[:10]
+        clock = value[11:19]
+        snippet = (
+            f"Current UTC date: {date}. Current UTC time: {clock}. "
+            f"Full ISO timestamp: {value}. Source: time.foo public time API."
+        )
+        return {
+            "title": f"Current UTC time from time.foo: {utc}",
+            "url": url,
+            "snippet": snippet,
+            "provider": "timefoo",
+            "engines": ["timefoo"],
+            "query": query,
+        }
+    except Exception as exc:
+        logger.warning("Keyless time lookup failed: %s", exc)
+        return None
+
+
+def _time_result_context(query: str, result: dict) -> str:
+    """Format one keyless time result for the agent tool output."""
+    return "\n".join([
+        "CURRENT TIME RESULT",
+        "=" * 70,
+        f"Query: {query}",
+        f"Source: time.foo public time API (no key)",
+        "[1] " + result["title"],
+        "    URL: " + result["url"],
+        "    " + result["snippet"],
+        "=" * 70,
+        "END OF CURRENT TIME RESULT",
+        "=" * 70,
+    ])
+
+
+# ----------------------------------------------------------------------
 # Unified search with caching and retry
 # ----------------------------------------------------------------------
 def searxng_search_results(query: str, count: int = 10, time_filter: str = None) -> list[dict]:
     """Perform a web search using configured provider with caching and retry."""
     provider_query = _provider_friendly_query(query)
+    time_result = _timefoo_utc_result(provider_query)
+    if time_result:
+        return [time_result]
     settings = _get_search_settings()
     search_provider = settings.get("search_provider", "searxng")
     result_count = _get_result_count()
@@ -1022,6 +1099,12 @@ def comprehensive_web_search(
     logger.info(f"Starting comprehensive search for: {provider_query}")
     if time_filter:
         logger.info(f"Applying time filter: {time_filter}")
+
+    time_result = _timefoo_utc_result(provider_query)
+    if time_result:
+        context = _time_result_context(provider_query, time_result)
+        sources = [{"url": time_result["url"], "title": time_result["title"]}]
+        return (context, sources) if return_sources else context
 
     settings = _get_search_settings()
     search_provider = settings.get("search_provider", "searxng")

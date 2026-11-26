@@ -20,10 +20,8 @@ from src.youtube_handler import (
     is_youtube_url,
     extract_youtube_id,
     extract_transcript_async,
-    format_transcript_for_context,
     fetch_youtube_comments,
-    format_comments_for_context,
-    YOUTUBE_INSTRUCTION_PROMPT,
+    format_compact_youtube_context,
 )
 
 logger = logging.getLogger(__name__)
@@ -167,15 +165,21 @@ class ChatHandler:
                 title = comments_data.get("title", "")
                 channel = comments_data.get("channel", "")
                 youtube_transcripts.append(
-                    format_transcript_for_context(transcript_data, url, title, channel)
+                    format_compact_youtube_context(
+                        transcript_data, comments_data, url, title, channel
+                    )
                 )
-                comments_ctx = format_comments_for_context(comments_data, url)
-                if comments_ctx:
-                    youtube_transcripts.append(comments_ctx)
 
-        # Inject instruction prompt so the LLM gives a structured breakdown
         if has_youtube:
-            youtube_transcripts.insert(0, YOUTUBE_INSTRUCTION_PROMPT)
+            from src.turn_contract import is_youtube_summary_request
+            if is_youtube_summary_request(message):
+                # The evidence block is untrusted data. Keep the grounding rule
+                # in the direct user turn so small local models follow it.
+                enhanced_message = (
+                    enhanced_message.rstrip()
+                    + "\n\nAnswer from the provided video evidence only. "
+                      "Give a short summary with 3 key moments and viewer reactions."
+                )
 
         # Resolve uploads once with the session owner. Attachment IDs are
         # bearer-like references; never trust them without an owner check.

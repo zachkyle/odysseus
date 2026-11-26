@@ -300,3 +300,83 @@ def format_comments_for_context(comments_data: Dict[str, Any], url: str) -> str:
 
     ctx += "[END COMMENTS]\n"
     return ctx
+
+
+def _pick_evenly(items: list, limit: int) -> list:
+    """Return up to limit items spread evenly across the input list."""
+    if limit <= 0 or len(items) <= limit:
+        return list(items[:limit]) if limit > 0 else []
+    last = len(items) - 1
+    step = last / (limit - 1) if limit > 1 else last
+    indexes = sorted({int(round(i * step)) for i in range(limit)})
+    return [items[i] for i in indexes]
+
+
+def format_compact_youtube_context(
+    transcript_data: Dict[str, Any],
+    comments_data: Dict[str, Any],
+    url: str,
+    title: str = "",
+    channel: str = "",
+) -> str:
+    """Build one bounded YouTube block for small-context chat models.
+
+    The old path sent the full instruction, transcript, and comments as three
+    large untrusted messages. Context trimming then cut each message at an
+    arbitrary byte offset, so the model saw the title and the last lyric but
+    lost the middle of the video. This block keeps the video identity, a
+    timestamped transcript sample, and the top comments in one bounded message.
+    """
+    resolved_title = str(comments_data.get("title") or title or "").strip()
+    resolved_channel = str(comments_data.get("channel") or channel or "").strip()
+
+    ctx = "\n[YOUTUBE VIDEO CONTEXT — compact]\n"
+    ctx += f"Title: {resolved_title or 'Unknown'}\n"
+    ctx += f"Channel: {resolved_channel or 'Unknown'}\n"
+    ctx += f"URL: {url}\n\n"
+    ctx += (
+        "Use only this transcript and comments. Give a short summary, "
+        "3 key moments with timestamps when available, and viewer reactions. "
+        "Do not use web search or outside facts.\n\n"
+    )
+
+    ctx += "[YOUTUBE VIDEO TRANSCRIPT]\n"
+    if transcript_data.get("success"):
+        segments = [
+            seg for seg in (transcript_data.get("segments") or [])
+            if isinstance(seg, dict) and seg.get("timestamp") and seg.get("text")
+        ]
+        if segments:
+            body = "\n".join(
+                f"[{seg['timestamp']}] {seg['text']}"
+                for seg in _pick_evenly(segments, 12)
+            )
+        else:
+            body = str(transcript_data.get("transcript") or "")
+        if len(body) > 1800:
+            body = body[:1800] + "\n[...transcript shortened for this model...]"
+        ctx += body
+    else:
+        ctx += (
+            "Transcript unavailable: "
+            f"{transcript_data.get('error') or 'Unknown error'}. "
+            "Use the comments only; do not web search for this video."
+        )
+    ctx += "\n[END TRANSCRIPT]\n\n"
+
+    comments = [
+        c for c in (comments_data.get("comments") or [])
+        if isinstance(c, dict) and c.get("text")
+    ]
+    ctx += f"[YOUTUBE VIDEO COMMENTS — Top {min(5, len(comments))} by popularity]\n"
+    if comments:
+        for index, comment in enumerate(comments[:5], 1):
+            text = " ".join(str(comment.get("text") or "").split())
+            if len(text) > 140:
+                text = text[:137] + "..."
+            likes = comment.get("likes") or 0
+            ctx += f"{index}. @{comment.get('author', 'Unknown')} [{likes} likes]: {text}\n"
+    else:
+        ctx += "No comments available.\n"
+    ctx += "[END COMMENTS]\n"
+    return ctx

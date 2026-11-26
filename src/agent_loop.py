@@ -93,7 +93,11 @@ from src.text_scanning import (
     iter_markdown_links,
     replace_markdown_links_with_labels,
 )
-from src.turn_contract import selected_tools_for_request, with_turn_contract
+from src.turn_contract import (
+    is_youtube_summary_request,
+    selected_tools_for_request,
+    with_turn_contract,
+)
 from src.agent_runtime.journal import propose_action, execute_action
 from src.agent_runtime.completion import with_completion_gate
 from src.agent_runtime.runtime_selection import is_compact_preview_contract
@@ -14463,11 +14467,24 @@ def _build_system_prompt(
             },
         ] + conversation, []
 
+    # Decide this before any user-role reference context is added. An explicit
+    # web lookup needs a clean final turn on the small local models.
+    _latest_user_for_context = _extract_last_user_message(messages)
+    if is_youtube_summary_request(_latest_user_for_context):
+        # The route already fetched the transcript and comments. Runtime,
+        # skill, and integration descriptions only displace that evidence on
+        # small-context local models.
+        suppress_local_context = True
+    _explicit_web_lookup_turn = (
+        _looks_like_explicit_web_search_request(_latest_user_for_context)
+        and "web_search" in (relevant_tools or set())
+    )
+
     if suppress_local_context:
         active_document = None
 
     runtime_messages = []
-    if not suppress_local_context:
+    if not suppress_local_context and not _explicit_web_lookup_turn:
         backend_context = _backend_runtime_context_message()
         if backend_context:
             runtime_messages.append(backend_context)
@@ -14571,12 +14588,18 @@ def _build_system_prompt(
     # full prompt re-evaluation each turn (issue #2927). It's built here as a
     # standalone *user*-role message and inserted near the end of the array,
     # right alongside _doc_message / _skills_message, below.
+    # An explicit public-web lookup must stay the newest user text. The small
+    # local models treat the date/time block as a direct answer when it is
+    # merged into the same final user turn, so they skip web_search. Keep the
+    # block for relative-date and scheduling requests; omit it only when the
+    # user clearly asked for a web lookup and the tool is available.
     _datetime_message = None
-    try:
-        from src.user_time import current_datetime_context_message
-        _datetime_message = current_datetime_context_message()
-    except Exception as e:
-        logger.warning("Failed to build datetime context message", exc_info=e)
+    if not _explicit_web_lookup_turn:
+        try:
+            from src.user_time import current_datetime_context_message
+            _datetime_message = current_datetime_context_message()
+        except Exception as e:
+            logger.warning("Failed to build datetime context message", exc_info=e)
 
     # Document context is kept as a SEPARATE message (not merged into the tool
     # prompt) so the context trimmer doesn't destroy it when truncating the
@@ -14924,7 +14947,7 @@ def _build_system_prompt(
     # the tool instructions, not whether the model can use the same skill
     # system as local/full-prompt models. The match set is already bounded by
     # skill_max_injected below.
-    if not suppress_local_context and not suppress_skills:
+    if not suppress_local_context and not suppress_skills and not _explicit_web_lookup_turn:
         try:
             last_user = _extract_last_user_message(messages)
             # Respect the user's skills-enabled toggle (mirrors memory_enabled).
@@ -15078,7 +15101,9 @@ def _build_system_prompt(
             logger.debug(f"skill injection failed (non-fatal): {_sk_err}")
 
     # Integration descriptions — user-editable fields, must not be in system role.
-    if not suppress_local_context:
+    # Explicit web lookups do not need these descriptions. Their untrusted wrapper
+    # tells small local models not to call tools, which competes with web_search.
+    if not suppress_local_context and not _explicit_web_lookup_turn:
         try:
             from src.integrations import get_integrations_prompt
             _integ_prompt = get_integrations_prompt()
@@ -15091,7 +15116,7 @@ def _build_system_prompt(
             logger.debug(f"Integration prompt injection skipped: {_integ_err}")
 
     # MCP tool descriptions — sourced from external servers, must not be in system role.
-    _should_inject_mcp_desc = bool(mcp_mgr) and (
+    _should_inject_mcp_desc = bool(mcp_mgr) and not _explicit_web_lookup_turn and (
         relevant_tools is None
         or any(str(tool or "").startswith("mcp__") for tool in relevant_tools)
     )
@@ -19021,6 +19046,24 @@ def _web_search_requested_unit_postprocess(user_text: str, answer: str) -> str:
         and not re.search(r"\b(?:liter|litre)\b", text, re.IGNORECASE)
     ):
         return re.sub(r"/\s*l\b", " per liter", text, flags=re.IGNORECASE)
+    return text
+
+
+def _web_search_date_only_postprocess(user_text: str, answer: str) -> str:
+    """Return only the date when the user explicitly asks for the date only."""
+    text = str(answer or "").strip()
+    user = str(user_text or "")
+    if not text:
+        return text
+    if not re.search(
+        r"\b(?:date\s+only|only\s+(?:the\s+)?date|date\s+alone)\b",
+        user,
+        re.IGNORECASE,
+    ):
+        return text
+    match = re.search(r"\b(\d{4}-\d{2}-\d{2})\b", text)
+    if match:
+        return match.group(1)
     return text
 
 
@@ -23961,7 +24004,7 @@ async def stream_agent_loop(
                 budget_is_explicit,
                 hard_max=hard_max,
             )
-            if candidate_context <= 8192:
+            if 0 < candidate_context <= 8192:
                 # Small local servers often tokenize chat wrappers and tool
                 # results much more generously than our rough estimator. Keep
                 # substantial headroom for those wrappers and generation so a
@@ -23986,24 +24029,21 @@ async def stream_agent_loop(
             # direct request that defines the turn.  Keep this check after
             # trim_for_context because the latter may classify a role=user
             # runtime envelope as the newest turn in a malformed/legacy route.
-            _trimmed_direct_user_texts = {
-                _message_content_text(message).strip()
-                for message in trimmed_messages
-                if (
-                    isinstance(message, dict)
-                    and message.get("role") == "user"
-                    and not (
-                        (message.get("metadata") or {}).get("trusted") is False
-                        and (message.get("metadata") or {}).get("source")
-                    )
-                    and not message.get("_agent_injected")
+            def _is_direct_trimmed_user(message) -> bool:
+                if not isinstance(message, dict) or message.get("role") != "user":
+                    return False
+                if message.get("_agent_injected"):
+                    return False
+                metadata = message.get("metadata") or {}
+                return not (
+                    metadata.get("trusted") is False and metadata.get("source")
                 )
-            }
-            if _last_user.strip() and _last_user.strip() not in _trimmed_direct_user_texts:
-                logger.warning(
-                    "[agent-context] final trimmed request lost direct user turn; restoring it before provider call: %r",
-                    _last_user[:160],
-                )
+
+            def _has_direct_user_text(message) -> bool:
+                return _direct_user_text in _message_content_text(message)
+
+            _direct_user_text = _last_user.strip()
+            if _direct_user_text:
                 _trimmed_visual_evidence = [
                     message
                     for message in trimmed_messages
@@ -24014,22 +24054,39 @@ async def stream_agent_loop(
                         == "tool visual evidence"
                     )
                 ]
-                trimmed_messages = [
-                    message for message in trimmed_messages
-                    if not (
-                        isinstance(message, dict)
-                        and message.get("role") == "user"
-                        and (message.get("metadata") or {}).get("trusted") is False
-                        and (message.get("metadata") or {}).get("source")
+                _direct_user_present = any(
+                    _is_direct_trimmed_user(message)
+                    and _has_direct_user_text(message)
+                    for message in trimmed_messages
+                )
+                _last_is_direct = bool(trimmed_messages) and (
+                    _is_direct_trimmed_user(trimmed_messages[-1])
+                    and _has_direct_user_text(trimmed_messages[-1])
+                )
+                if not _direct_user_present:
+                    logger.warning(
+                        "[agent-context] final trimmed request lost direct user turn; restoring it before provider call: %r",
+                        _last_user[:160],
                     )
-                ] + [
-                    {"role": "user", "content": _last_user},
-                    # Keep the newest tool pixels after the restored task
-                    # text. Provider sanitization merges these consecutive
-                    # user turns into one final multimodal turn; hosted
-                    # vision APIs may ignore images stranded in an older turn.
-                    *_trimmed_visual_evidence,
-                ]
+                elif not _last_is_direct:
+                    logger.info(
+                        "[agent-context] moved direct user turn to final provider message"
+                    )
+                if not _last_is_direct:
+                    trimmed_messages = [
+                        message for message in trimmed_messages
+                        if not (
+                            _is_direct_trimmed_user(message)
+                            and _has_direct_user_text(message)
+                        )
+                    ] + [
+                        {"role": "user", "content": _last_user},
+                        # Keep the newest tool pixels after the restored task
+                        # text. Provider sanitization merges these consecutive
+                        # user turns into one final multimodal turn; hosted
+                        # vision APIs may ignore images stranded in an older turn.
+                        *_trimmed_visual_evidence,
+                    ]
             after_trim_tokens = estimate_tokens(trimmed_messages)
             if after_trim_tokens < before_trim_tokens:
                 logger.info(
@@ -27050,6 +27107,10 @@ async def stream_agent_loop(
                             _last_web_search_output,
                         ),
                     )
+                    full_response = _web_search_date_only_postprocess(
+                        _web_search_user_text,
+                        full_response,
+                    )
                     yield f'data: {json.dumps({"type": "final_response", "content": full_response})}\n\n'
                     return
                 # A provider error is never authority for the harness to run a
@@ -27198,6 +27259,10 @@ async def stream_agent_loop(
                             ),
                         )
                         full_response = _web_search_requested_unit_postprocess(
+                            _web_search_user_text or _last_user,
+                            full_response,
+                        )
+                        full_response = _web_search_date_only_postprocess(
                             _web_search_user_text or _last_user,
                             full_response,
                         )
@@ -37589,7 +37654,10 @@ async def stream_agent_loop(
                 _last_web_search_output,
             )
         if _web_model_summary:
-            full_response = _web_model_summary
+            full_response = _web_search_date_only_postprocess(
+                _web_search_user_text,
+                _web_model_summary,
+            )
             yield f"data: {json.dumps({'type': 'final_response', 'content': full_response})}\n\n"
     # Native tool models sometimes stop immediately after one or more
     # read_email calls. For "find the address/amount/date in my mail" this is
@@ -37904,6 +37972,10 @@ async def stream_agent_loop(
             full_response,
         )
         full_response = _web_search_requested_unit_postprocess(
+            _web_search_user_text,
+            full_response,
+        )
+        full_response = _web_search_date_only_postprocess(
             _web_search_user_text,
             full_response,
         )
