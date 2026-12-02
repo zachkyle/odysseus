@@ -13,6 +13,8 @@
 let mediaRecorder = null;
 let audioChunks = [];
 let isRecording = false;
+let recordingPending = false;
+let startRequestId = 0;
 let recordingStartTime = null;
 let recordingInterval = null;
 
@@ -54,6 +56,8 @@ function formatTime(seconds) {
  */
 function _resetRecordingUI() {
   isRecording = false;
+  recordingPending = false;
+  startRequestId += 1;
   if (recordingInterval) {
     clearInterval(recordingInterval);
     recordingInterval = null;
@@ -149,23 +153,34 @@ function insertTranscription(text, showToast) {
  * Start voice recording
  */
 export function startRecording(onFileCreated, showToast, showError) {
+  if (isRecording || recordingPending) return false;
+
   // Check for secure context (getUserMedia requires HTTPS or localhost)
   if (!window.isSecureContext) {
     if (showError) showError('Microphone requires HTTPS. Use a reverse proxy with SSL or access via localhost.');
     _resetRecordingUI();
-    return;
+    return false;
   }
 
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
     if (showError) showError('Microphone not supported in this browser.');
     _resetRecordingUI();
-    return;
+    return false;
   }
 
   audioChunks = [];
+  recordingPending = true;
+  const requestId = ++startRequestId;
 
   navigator.mediaDevices.getUserMedia({ audio: true })
     .then(stream => {
+      // A second click can cancel the start while the browser asks for
+      // permission. Do not open a recorder for a cancelled request.
+      if (requestId !== startRequestId || !recordingPending) {
+        stream.getTracks().forEach(track => track.stop());
+        return;
+      }
+      recordingPending = false;
       mediaRecorder = new MediaRecorder(stream, { mimeType: 'audio/webm' });
 
       mediaRecorder.ondataavailable = event => {
@@ -229,6 +244,7 @@ export function startRecording(onFileCreated, showToast, showError) {
       }
     })
     .catch(error => {
+      if (requestId !== startRequestId || !recordingPending) return;
       console.error('Microphone access error:', error);
       if (showError) {
         if (error.name === 'NotAllowedError') {
@@ -241,12 +257,19 @@ export function startRecording(onFileCreated, showToast, showError) {
       }
       _resetRecordingUI();
     });
+  return true;
 }
 
 /**
  * Stop voice recording
  */
 export function stopRecording() {
+  // The first click can happen before getUserMedia resolves. Cancel that
+  // pending start so the next single click starts a fresh recording.
+  if (recordingPending) {
+    _resetRecordingUI();
+    return;
+  }
   if (mediaRecorder && mediaRecorder.state === 'recording') {
     mediaRecorder.stop();
     // isRecording will be set to false in _resetRecordingUI called from onstop
@@ -256,10 +279,21 @@ export function stopRecording() {
 }
 
 /**
- * Check if currently recording
+ * Toggle recording with one click per state change.
+ */
+export function toggleRecording(onFileCreated, showToast, showError) {
+  if (isRecording || recordingPending) {
+    stopRecording();
+    return false;
+  }
+  return startRecording(onFileCreated, showToast, showError);
+}
+
+/**
+ * Check if recording is active or waiting for microphone permission.
  */
 export function getIsRecording() {
-  return isRecording;
+  return isRecording || recordingPending;
 }
 
 /**
@@ -273,6 +307,7 @@ export function init() {
 const voiceRecorderModule = {
   startRecording,
   stopRecording,
+  toggleRecording,
   getIsRecording,
   init,
   refreshSttProvider,

@@ -1,0 +1,13 @@
+services:
+  odysseus:
+    privileged: true                 # simplest; OR cap_add+security_opt below
+    # cap_add:
+    #   - SYS_ADMIN
+    security_opt:
+      - apparmor=unconfined
+      - seccomp=unconfined
+      - no-new-privileges=false
+    userns_mode: "host"
+    # volumes:
+    #   - /usr/bin/bwrap:/usr/bin/bwrap:ro   # only if bwrap not in image
+    #   - /dev/fuse:/dev/fuse

@@ -10,7 +10,7 @@ import {fileURLToPath} from 'node:url';
 import {expectedNoteTitles} from './note_test_oracle.mjs';
 
 const root = path.resolve(new URL('..', import.meta.url).pathname);
-const upstream = process.env.ENDPOINT_URL || (() => { throw new Error("ENDPOINT_URL is required"); })();
+const requireEndpoint = () => process.env.ENDPOINT_URL || (() => { throw new Error("ENDPOINT_URL is required"); })();
 const hash = value => crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const userText = body => body.messages.findLast(m=>m.role==='user')?.content;
 const titleNorm = s => String(s || '').trim().toLowerCase().replace(/^reminder\s*:\s*/, '').replace(/\s+/g,' ');
@@ -106,7 +106,7 @@ async function completion(body) {
   const started=performance.now();
   let buffer='',firstDelta=null,firstTool=null,usage={},finish=null,content='',reasoningChars=0;
   const calls=new Map();
-  const response=await fetch(upstream,{method:'POST',headers:{'Content-Type':'application/json'},
+  const response=await fetch(requireEndpoint(),{method:'POST',headers:{'Content-Type':'application/json'},
     body:JSON.stringify(body),signal:AbortSignal.timeout(90000)});
   if(!response.ok) throw Error(`Inference HTTP ${response.status}`);
   const consume = frame => {
@@ -167,7 +167,7 @@ async function main() {
       const body=JSON.parse(raw);
       if(body.model!==report.model) {res.writeHead(400).end();return;}
       captured.push(structuredClone(body));
-      const result=await fetch(upstream,{method:'POST',headers:{'Content-Type':'application/json'},
+      const result=await fetch(requireEndpoint(),{method:'POST',headers:{'Content-Type':'application/json'},
         body:raw,signal:AbortSignal.timeout(90000)});
       res.writeHead(result.status,{'Content-Type':result.headers.get('content-type') || 'text/event-stream'});
       for await(const c of result.body) res.write(c);

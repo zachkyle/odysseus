@@ -98,7 +98,7 @@ export function renderResearchCards(box, jobs) {
   }
 }
 
-export function startBackgroundToolJobs({ getSessionId, addMessage, base = '' }) {
+export function startBackgroundToolJobs({ getSessionId, addMessage, base = '', jitterFn = () => Math.random() }) {
   let inFlight = false;
   const busy = () => Boolean(document.querySelector('#chat-history .msg-ai.streaming'));
   const tick = async () => {
@@ -113,17 +113,32 @@ export function startBackgroundToolJobs({ getSessionId, addMessage, base = '' })
       const box = document.querySelector('#chat-history');
       if (!box) return;
       renderResearchCards(box, jobs);
+      const hasActive = jobs.some(j => j.tool === 'research' &&
+        !['delivered', 'discarded'].includes(j.status));
+      pollMs = hasActive ? 10000 : Math.min(pollMs + 5000, MAX_POLL_MS);
       if (busy()) return;
       const ids = Array.from(box.querySelectorAll('[data-db-id]'), node => node.dataset.dbId);
       for (const message of deliveryMessages(jobs, ids)) {
         addMessage(message.role, message.content, message.metadata?.model, message.metadata);
       }
-    } catch { /* A transient poll error must not disrupt foreground chat. */ }
+    } catch { /* A transient poll error must not disrupt foreground chat. */
+      pollMs = Math.min(pollMs + 5000, MAX_POLL_MS);
+    }
     finally { inFlight = false; }
   };
-  const timer = setInterval(tick, 3000);
+  let pollMs = 10000;
+  const MAX_POLL_MS = 15000;
+  let timer = null;
+  const schedule = () => {
+    clearTimeout(timer);
+    // Spread polls from many open tabs over a one-second window. The upper
+    // bound keeps the existing backoff ceiling intact.
+    const delay = Math.min(MAX_POLL_MS, pollMs + jitterFn() * 1000);
+    timer = setTimeout(async () => { await tick(); schedule(); }, delay);
+  };
   const onVisible = () => { if (!document.hidden) void tick(); };
   document.addEventListener('visibilitychange', onVisible);
   void tick();
-  return () => { clearInterval(timer); document.removeEventListener('visibilitychange', onVisible); };
+  schedule();
+  return () => { clearTimeout(timer); document.removeEventListener('visibilitychange', onVisible); };
 }

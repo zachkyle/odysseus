@@ -11,6 +11,7 @@ from typing import Literal, Optional
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, StreamingResponse
+from routes.sse_headers import sse_headers
 from pydantic import BaseModel, Field
 from core.middleware import INTERNAL_TOOL_USER
 from src.endpoint_resolver import resolve_endpoint
@@ -700,7 +701,7 @@ def setup_research_routes(research_handler, session_manager=None) -> APIRouter:
         return StreamingResponse(
             _generate(),
             media_type="text/event-stream",
-            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+            headers=sse_headers({"Cache-Control": "no-cache"}),
         )
 
     @router.post("/api/research/result-peek/{session_id}")

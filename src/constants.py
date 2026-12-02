@@ -158,6 +158,11 @@ OPENALEX_API_URL = "https://api.openalex.org/works"
 SCHOLARLY_LOOKUP_TIMEOUT = 12.0
 SCHOLARLY_LOOKUP_TOTAL_BUDGET = 20.0
 
+# Total wall-clock budget for the SearXNG calls in one user-facing web search.
+# Retries and fallback share this budget so they cannot add their individual
+# timeouts into a multi-minute wait. Other providers keep their own timeouts.
+SEARCH_TOTAL_BUDGET = float(os.getenv("ODYSSEUS_SEARCH_TOTAL_BUDGET", "30") or 30)
+
 # Cleanup configuration
 CLEANUP_ENABLED = os.getenv("CLEANUP_ENABLED", "True").lower() == "true"
 CLEANUP_INTERVAL_HOURS = int(os.getenv("CLEANUP_INTERVAL_HOURS", "24"))

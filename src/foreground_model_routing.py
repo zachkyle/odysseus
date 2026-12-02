@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 from typing import Any, Collection, Dict, FrozenSet, Optional, Tuple
+from urllib.parse import urlparse
 
 from src.endpoint_resolver import (
     endpoint_cost_tracked,
@@ -20,6 +21,19 @@ FOREGROUND_AVAILABILITY_STATUSES: FrozenSet[int] = frozenset({
     408, 425, 429, 500, 502, 503, 504, 507, 508, 529,
 })
 MAX_FOREGROUND_FALLBACKS = 10
+_LOCAL_ENDPOINT_HOSTS: FrozenSet[str] = frozenset({
+    "localhost", "127.0.0.1", "::1", "0.0.0.0", "host.docker.internal",
+})
+
+
+def is_local_endpoint_url(url: str) -> bool:
+    """Return whether a route points at a local model server."""
+
+    try:
+        host = (urlparse(url or "").hostname or "").lower().rstrip(".")
+    except Exception:
+        return False
+    return host in _LOCAL_ENDPOINT_HOSTS or host.endswith(".local")
 
 
 @dataclass(frozen=True)
@@ -164,6 +178,11 @@ def build_foreground_model_candidates(
     policy = policy or resolve_foreground_model_policy(owner)
     primary = (endpoint_url, model, headers or {})
     candidates = [primary]
+    if is_local_endpoint_url(endpoint_url):
+        # A local route keeps the prompt on the local host. A timeout must
+        # return an error instead of silently moving the prompt to a hosted
+        # fallback endpoint.
+        return candidates
     for candidate in policy.fallback_candidates:
         if candidate not in candidates:
             candidates.append(candidate)
@@ -204,6 +223,8 @@ def build_foreground_route_descriptors(
     primary = (endpoint_url, model, headers or {})
     candidates = [primary]
     descriptors = [selected]
+    if is_local_endpoint_url(endpoint_url):
+        return descriptors
     for candidate, descriptor in zip(
         policy.fallback_candidates,
         policy.fallback_descriptors,

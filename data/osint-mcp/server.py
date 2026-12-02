@@ -30,6 +30,12 @@ MAX_DASHBOARD_LIMIT = 200
 REGION_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 ISO_UTC_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$")
 
+# OSIRIS /api/fires ignores ``region``. Use a bounded box for supported names
+# so a regional fire request cannot silently return worldwide rows.
+FIRE_REGION_BBOXES = {
+    "california": "-124.4,32.5,-114.1,42.0",
+}
+
 LOOKUPS = {
     "dns": ("/api/osint/dns", "domain"),
     "whois": ("/api/osint/whois", "domain"),
@@ -250,6 +256,79 @@ def _bounded(layer, source, url, payload, notes):
         "notes": notes,
         "result": text,
     }
+
+
+def _fire_region_bbox(region):
+    """Return the allowlisted bbox for a supported fire region, or None."""
+    if not region:
+        return None
+    key = re.sub(r"[\s_-]+", " ", str(region).strip().lower())
+    return FIRE_REGION_BBOXES.get(key)
+
+
+def _parse_bbox(value):
+    """Parse a west,south,east,north box into four floats."""
+    parts = [part.strip() for part in str(value or "").split(",")]
+    if len(parts) != 4:
+        return None
+    try:
+        west, south, east, north = [float(part) for part in parts]
+    except (TypeError, ValueError):
+        return None
+    if not (-180 <= west <= 180 and -180 <= east <= 180):
+        return None
+    if not (-90 <= south <= 90 and -90 <= north <= 90):
+        return None
+    if west >= east or south >= north:
+        return None
+    return west, south, east, north
+
+
+def _fire_row_in_bbox(row, box):
+    """True when a fire row has coordinates inside the given box."""
+    if not isinstance(row, dict) or box is None:
+        return False
+    try:
+        lat = float(row["lat"])
+        lng = float(row["lng"])
+    except (KeyError, TypeError, ValueError):
+        return False
+    west, south, east, north = box
+    return south <= lat <= north and west <= lng <= east
+
+
+def _filter_fires_payload(payload, bbox_text, requested_region):
+    """Return a copy of a fire payload with rows outside the box removed."""
+    box = _parse_bbox(bbox_text)
+    rows = payload.get("fires") if isinstance(payload, dict) else None
+    rows = rows if isinstance(rows, list) else []
+    matched = [row for row in rows if _fire_row_in_bbox(row, box)]
+    filtered = dict(payload) if isinstance(payload, dict) else {}
+    filtered["fires"] = matched
+    filtered["total"] = len(matched)
+    filtered["requested_total"] = len(rows)
+    filtered["region"] = requested_region
+    filtered["bbox"] = bbox_text
+    return filtered, len(rows), len(matched)
+
+
+def _bounded_fires(source, url, payload, requested_region, bbox_text, original_total):
+    """Filter fire rows locally and return a bounded OSIRIS envelope."""
+    filtered, upstream_rows, matched_rows = _filter_fires_payload(
+        payload, bbox_text, requested_region
+    )
+    notes = [
+        "Upstream did not apply the region or bbox filter.",
+        f"Odysseus filtered fire rows locally to {bbox_text}.",
+    ]
+    if requested_region:
+        notes.append(f"Requested region: {requested_region}.")
+    result = _bounded("fires", source, url, filtered, notes)
+    result["region_requested"] = requested_region
+    result["region_bbox"] = bbox_text
+    result["upstream_total"] = original_total if original_total is not None else upstream_rows
+    result["matched_total"] = matched_rows
+    return result
 
 
 def _cctv_params(region, lat, lng, radius):
@@ -506,10 +585,12 @@ def osiris_feed(kind: str, lat: float | None = None, lng: float | None = None,
         lat, lng: Optional point for sentinel, region-dossier, or cctv.
         radius: Optional radius in kilometres for sentinel or cctv.
         days: Optional lookback in days for sentinel.
-        region: Optional provider region for cctv.
-        bbox: Optional west,south,east,north box for transit.
+        region: Optional provider region for cctv. For fires, a supported
+               region name is converted to a bounded bbox.
+        bbox: Optional west,south,east,north box for transit or fires.
     """
-    path = FEEDS.get(kind.strip().lower())
+    normalized_kind = kind.strip().lower()
+    path = FEEDS.get(normalized_kind)
     if not path:
         return {"ok": False, "error": "unknown_kind", "available": sorted(FEEDS)}
     params = {
@@ -517,6 +598,37 @@ def osiris_feed(kind: str, lat: float | None = None, lng: float | None = None,
         "region": region, "bbox": bbox,
     }
     params = {k: v for k, v in params.items() if v is not None}
+    if normalized_kind == "fires":
+        local_bbox = bbox
+        if not local_bbox and region:
+            local_bbox = _fire_region_bbox(region)
+            if not local_bbox:
+                return {
+                    "ok": False,
+                    "error": "unsupported_fire_region",
+                    "supported": sorted(FIRE_REGION_BBOXES),
+                }
+        if local_bbox:
+            if _parse_bbox(local_bbox) is None:
+                return {"ok": False, "error": "invalid_bbox"}
+            params["bbox"] = local_bbox
+            params.pop("region", None)
+            data = _fetch(path, params, truncate=False)
+            if not data.get("ok"):
+                return data
+            payload = data.get("payload") if isinstance(data.get("payload"), dict) else {}
+            original_total = payload.get("total")
+            if original_total is None:
+                rows = payload.get("fires")
+                original_total = len(rows) if isinstance(rows, list) else 0
+            return _bounded_fires(
+                path,
+                data.get("url", ""),
+                payload,
+                str(region).strip() if region else None,
+                local_bbox,
+                original_total,
+            )
     return _fetch(path, params)
 
 
@@ -535,6 +647,7 @@ def osiris_dashboard_layer(layer: str, region: str | None = None,
                sdk_naval, live_clouds, wind, rain, wind_controls,
                rain_controls.
         region: Required alternative to lat/lng for cctv and cctv_previews.
+                For fires, a supported region name is converted to a bbox.
         lat, lng: Point filter for cctv, or a wind sample point.
         radius: Radius in kilometres for cctv. Default is 25.
         run, t: Optional UTC ISO times for one wind frame. Supply both.
@@ -564,6 +677,7 @@ def osiris_dashboard_layer(layer: str, region: str | None = None,
 
     params = {}
     notes = []
+    fire_bbox = None
     if spec.get("filter") == "cctv":
         checked = _cctv_params(region, lat, lng, radius)
         if "error" in checked:
@@ -573,6 +687,19 @@ def osiris_dashboard_layer(layer: str, region: str | None = None,
             notes.append("Camera metadata limited to the named provider region.")
         else:
             notes.append("Camera metadata limited by lat, lng, and radius.")
+    elif key == "fires" and region:
+        resolved_bbox = _fire_region_bbox(region)
+        if not resolved_bbox:
+            return {
+                "ok": False,
+                "error": "unsupported_fire_region",
+                "supported": sorted(FIRE_REGION_BBOXES),
+                "layer": key,
+            }
+        fire_bbox = resolved_bbox
+        params = {"bbox": fire_bbox}
+        notes.append("Upstream did not apply the region or bbox filter.")
+        notes.append(f"Odysseus filtered fire rows locally to {fire_bbox}.")
     elif key == "wind":
         if bool(run) != bool(t):
             return {"ok": False, "error": "run_and_time_required_together"}
@@ -594,6 +721,10 @@ def osiris_dashboard_layer(layer: str, region: str | None = None,
         return dict(data, layer=key)
 
     payload = data["payload"]
+    if fire_bbox:
+        payload, _, _ = _filter_fires_payload(
+            payload, fire_bbox, str(region).strip() if region else None
+        )
 
     compact = _compact_payload(key, spec, payload, rows, lat, lng)
     notes.append("Rows are projected and capped before the result is returned.")
@@ -601,7 +732,11 @@ def osiris_dashboard_layer(layer: str, region: str | None = None,
         notes.append("This tool does not open, proxy, or play camera streams.")
     if key in {"day_night", "live_clouds", "wind_controls", "rain_controls"}:
         notes.append("This layer is derived or is a UI control.")
-    return _bounded(key, spec["path"], data["url"], compact, notes)
+    result = _bounded(key, spec["path"], data["url"], compact, notes)
+    if fire_bbox:
+        result["region_requested"] = str(region).strip() if region else None
+        result["region_bbox"] = fire_bbox
+    return result
 
 
 if __name__ == "__main__":

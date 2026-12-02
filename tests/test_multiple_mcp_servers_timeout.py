@@ -167,6 +167,7 @@ async def test_connect_all_enabled_timeout_does_not_block_other_servers(monkeypa
         "wait_for",
         short_wait_for,
     )
+    monkeypatch.setattr(mcp_manager, "_MCP_STDIO_CONNECT_RETRY_DELAY_S", 0.0)
 
     start = time.perf_counter()
 
@@ -176,3 +177,31 @@ async def test_connect_all_enabled_timeout_does_not_block_other_servers(monkeypa
 
     assert set(completed) == {1, 3}
     assert elapsed < 1
+
+
+@pytest.mark.asyncio
+async def test_stdio_connect_retries_transient_failure(monkeypatch):
+    import src.mcp_manager as mcp_manager
+    from src.mcp_manager import McpManager
+
+    manager = McpManager()
+    server = SimpleNamespace(
+        id=9,
+        name="transient",
+        transport="stdio",
+        command="cmd",
+        args=json.dumps([]),
+        env=json.dumps({}),
+        url=None,
+    )
+    calls = []
+
+    async def fake_connect_server(server_id, **_kwargs):
+        calls.append(server_id)
+        return len(calls) > 1
+
+    monkeypatch.setattr(manager, "connect_server", fake_connect_server)
+    monkeypatch.setattr(mcp_manager, "_MCP_STDIO_CONNECT_RETRY_DELAY_S", 0.0)
+
+    assert await manager._connect_with_timeout(server) is True
+    assert calls == [9, 9]

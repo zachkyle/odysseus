@@ -23,6 +23,8 @@ from src.foreground_model_routing import (
     MAX_FOREGROUND_FALLBACKS,
     ForegroundModelPolicy,
     build_foreground_model_candidates,
+    build_foreground_route_descriptors,
+    is_local_endpoint_url,
     resolve_foreground_model_policy,
 )
 
@@ -115,6 +117,11 @@ class _RouteRequest:
                 }
             )
         else:
+            # Keep these pure-chat routing tests in chat mode. The product
+            # default enables web research on every turn, which promotes a
+            # chat request to agent mode before model routing runs.
+            self._form["allow_web_search"] = "false"
+            self._form["use_web"] = "false"
             self._form["use_rag"] = "false"
 
     async def form(self):
@@ -689,10 +696,31 @@ async def test_streaming_chat_persists_only_answering_route_compaction(monkeypat
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("selected_url", "selected_cost_tracked", "backup_url", "expected_cost_tracked"),
+    (
+        "selected_url",
+        "selected_cost_tracked",
+        "backup_url",
+        "expected_endpoint_id",
+        "expected_cost_tracked",
+        "expected_candidate_count",
+    ),
     [
-        ("http://localhost:11434/v1", False, "https://backup.example/v1", True),
-        ("https://selected.example/v1", True, "http://localhost:11434/v1", False),
+        (
+            "http://localhost:11434/v1",
+            False,
+            "https://backup.example/v1",
+            "selected",
+            False,
+            1,
+        ),
+        (
+            "https://selected.example/v1",
+            True,
+            "http://localhost:11434/v1",
+            "backup",
+            False,
+            2,
+        ),
     ],
 )
 async def test_streaming_chat_cost_uses_answering_route_classification(
@@ -700,15 +728,25 @@ async def test_streaming_chat_cost_uses_answering_route_classification(
     selected_url,
     selected_cost_tracked,
     backup_url,
+    expected_endpoint_id,
     expected_cost_tracked,
+    expected_candidate_count,
 ):
     captured = {}
-    chunks = [
-        'data: {"type": "fallback", "candidate_index": 1, "selected_model": "selected-model", "answered_by": "backup-model"}\n\n',
-        'data: {"type": "usage", "data": {"model": "backup-model", "input_tokens": 20, "output_tokens": 5}}\n\n',
-        'data: {"delta": "backup answer"}\n\n',
-        "data: [DONE]\n\n",
-    ]
+    local_primary = is_local_endpoint_url(selected_url)
+    answered_model = "selected-model" if local_primary else "backup-model"
+    chunks = []
+    if not local_primary:
+        chunks.append(
+            'data: {"type": "fallback", "candidate_index": 1, "selected_model": "selected-model", "answered_by": "backup-model"}\n\n'
+        )
+    chunks.extend(
+        [
+            f'data: {{"type": "usage", "data": {{"model": "{answered_model}", "input_tokens": 20, "output_tokens": 5}}}}\n\n',
+            f'data: {{"delta": "{answered_model} answer"}}\n\n',
+            "data: [DONE]\n\n",
+        ]
+    )
     endpoint = _chat_stream_endpoint(
         monkeypatch,
         "chat",
@@ -747,10 +785,12 @@ async def test_streaming_chat_cost_uses_answering_route_classification(
     response = await endpoint(_RouteRequest("chat"))
     emitted = [chunk async for chunk in response.body_iterator]
 
+    assert len(captured["chat"]) == expected_candidate_count
+    assert any('"type": "fallback"' in chunk for chunk in emitted) is (not local_primary)
     metrics = json.loads(next(
         chunk for chunk in emitted if '"type": "metrics"' in chunk
     )[6:])["data"]
-    assert metrics["endpoint_id"] == "backup"
+    assert metrics["endpoint_id"] == expected_endpoint_id
     assert metrics["endpoint_cost_tracked"] is expected_cost_tracked
     saved_args, _saved_kwargs = captured["saved"][0]
     assert saved_args[4]["endpoint_cost_tracked"] is expected_cost_tracked
@@ -1727,6 +1767,33 @@ def test_candidate_builder_appends_only_policy_authorized_fallbacks():
         ("https://selected.example/v1", "selected-model", {"Authorization": "Bearer selected"}),
         *authorized,
     ]
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://localhost:11434/v1/chat/completions",
+        "http://127.0.0.1:11434/v1/chat/completions",
+        "http://host.docker.internal:11435/v1/chat/completions",
+        "http://ollama.local/v1/chat/completions",
+    ],
+)
+def test_local_primary_drops_all_fallback_candidates(url):
+    """A local timeout must not move the prompt to a hosted route."""
+
+    authorized = [("https://opt-in.example/v1", "opt-in-model", {})]
+    policy = ForegroundModelPolicy(enabled=True, fallback_candidates=tuple(authorized))
+    primary = (url, "local-model", {})
+
+    assert is_local_endpoint_url(url) is True
+    assert build_foreground_model_candidates(url, "local-model", {}, policy=policy) == [primary]
+    assert len(build_foreground_route_descriptors(
+        url,
+        "local-model",
+        {},
+        policy=policy,
+        selected_endpoint_id="local-endpoint",
+    )) == 1
 
 
 def test_selected_endpoint_id_wins_over_route_equality_scan(monkeypatch):

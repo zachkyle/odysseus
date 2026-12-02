@@ -20,6 +20,7 @@ from src.search_passages import search_excerpt
 
 import httpx
 
+from .budget import search_budget
 from .analytics import (
     NetworkError,
     ParseError,
@@ -913,6 +914,12 @@ def _time_result_context(query: str, result: dict) -> str:
 # Unified search with caching and retry
 # ----------------------------------------------------------------------
 def searxng_search_results(query: str, count: int = 10, time_filter: str = None) -> list[dict]:
+    """Perform a web search under one shared wall-clock budget."""
+    with search_budget():
+        return _searxng_search_results(query, count=count, time_filter=time_filter)
+
+
+def _searxng_search_results(query: str, count: int = 10, time_filter: str = None) -> list[dict]:
     """Perform a web search using configured provider with caching and retry."""
     provider_query = _provider_friendly_query(query)
     time_result = _timefoo_utc_result(provider_query)
@@ -1083,6 +1090,29 @@ def invalidate_search_cache(query: Optional[str] = None) -> None:
 # Comprehensive web search (with advanced filtering)
 # ----------------------------------------------------------------------
 def comprehensive_web_search(
+    query: str,
+    max_pages: int = 3,
+    max_workers: int = 4,
+    time_filter: str = None,
+    domain_whitelist: Optional[Set[str]] = None,
+    domain_blacklist: Optional[Set[str]] = None,
+    content_type: Optional[str] = None,
+    language: Optional[str] = None,
+    min_content_length: int = 0,
+    return_sources: bool = False,
+):
+    """Perform a web search whose SearXNG calls share one wall-clock deadline."""
+    with search_budget():
+        return _comprehensive_web_search(
+            query, max_pages=max_pages, max_workers=max_workers,
+            time_filter=time_filter, domain_whitelist=domain_whitelist,
+            domain_blacklist=domain_blacklist, content_type=content_type,
+            language=language, min_content_length=min_content_length,
+            return_sources=return_sources,
+        )
+
+
+def _comprehensive_web_search(
     query: str,
     max_pages: int = 3,
     max_workers: int = 4,

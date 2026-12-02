@@ -101,6 +101,16 @@ def extract_youtube_id(url: str) -> Optional[str]:
     return None
 
 
+def _fetch_transcript_sync(video_id: str):
+    """Fetch a transcript in a worker thread.
+
+    YouTubeTranscriptApi.fetch() performs blocking network I/O. Keep it off the
+    asyncio event loop so one slow video cannot stall unrelated requests.
+    """
+    api = YouTubeTranscriptApi()
+    return list(api.fetch(video_id))
+
+
 async def extract_transcript_async(
     url: str, video_id: str, max_retries: int = 3
 ) -> Dict[str, Any]:
@@ -120,9 +130,7 @@ async def extract_transcript_async(
 
     for attempt in range(max_retries):
         try:
-            api = YouTubeTranscriptApi()
-            transcript = api.fetch(video_id)
-            transcript_list = list(transcript)
+            transcript_list = await asyncio.to_thread(_fetch_transcript_sync, video_id)
 
             formatted = []
             for snippet in transcript_list:

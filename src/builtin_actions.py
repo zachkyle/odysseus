@@ -5,10 +5,12 @@ Registry of built-in automation actions that can be executed by the task
 scheduler without needing an LLM call.
 """
 
+import asyncio
 import logging
 import os
 import json
 import re
+import subprocess
 import time
 from datetime import datetime
 from typing import Tuple
@@ -900,6 +902,57 @@ async def _run_subprocess(argv, *, shell: bool = False, timeout: int = 120, labe
         return result.get("output") or result.get("error") or "(no output)", result.get("exit_code") == 0
     except (ValueError, OSError, RuntimeError) as error:
         return str(error), False
+
+
+async def action_system_guardian(owner: str, prompt: str = "", **kwargs) -> Tuple[str, bool]:
+    """Run the fixed System Guardian audit on the Oracle host over SSH.
+
+    This action intentionally does not use the shell tool path. The command is
+    fixed in server code, so a scheduled prompt or untrusted context cannot
+    change it. The remote authorized_keys entry also pins the forced command.
+    """
+    from src.task_action_policy import owner_has_admin_task_privileges
+    if not owner_has_admin_task_privileges(owner):
+        return "System Guardian requires admin owner.", False
+    task_id = "d77697e6ddf95e81873a1614f7289780"
+
+    def invoke() -> Tuple[str, str, int]:
+        route = subprocess.run(
+            ["ip", "route"], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            text=True, timeout=10, check=False,
+        )
+        gateway = ""
+        for line in (route.stdout or "").splitlines():
+            parts = line.split()
+            if parts and parts[0] == "default" and len(parts) >= 3:
+                gateway = parts[2]
+                break
+        if not gateway:
+            return "", "no default route gateway", 125
+        argv = [
+            "ssh", "-i", "/app/.ssh/id_ed25519", "-o", "IdentitiesOnly=yes",
+            "-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
+            "-o", "StrictHostKeyChecking=accept-new", f"opc@{gateway}",
+            f"python3 /home/opc/scripts/system_guardian.py --mode maintain "
+            f"--format json --task-id {task_id}",
+        ]
+        proc = subprocess.run(
+            argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            text=True, timeout=280, check=False,
+        )
+        return proc.stdout or "", proc.stderr or "", proc.returncode
+
+    try:
+        stdout, stderr, rc = await asyncio.to_thread(invoke)
+    except Exception as exc:
+        return f"{type(exc).__name__}: {exc}", False
+
+    output = (stdout or "").strip()
+    error = (stderr or "").strip()
+    combined = output if output else error
+    if len(combined) > 6000:
+        combined = combined[:6000] + "... (truncated)"
+    return combined, rc == 0
 
 
 async def action_ssh_command(owner: str, command: str = "", host: str = "localhost", **kwargs) -> Tuple[str, bool]:
@@ -3557,6 +3610,7 @@ BUILTIN_ACTIONS = {
     "ssh_command": action_ssh_command,
     "run_script": action_run_script,
     "run_local": action_run_local,
+    "system_guardian": action_system_guardian,
     "test_skills": action_test_skills,
     "audit_skills": action_audit_skills,
     "check_email_urgency": action_check_email_urgency,
@@ -3579,6 +3633,7 @@ BUILTIN_ACTION_INFO = {
     "learn_sender_signatures": "LLM learns each sender's signature from 3+ of their recent emails; cached per address so future renders fold sigs reliably without heuristics",
     "ssh_command": "Run a shell command on a local or remote host",
     "run_script": "Run a script locally or on ODYSSEUS_SCRIPT_HOST",
+    "system_guardian": "Run the fixed Oracle audit and maintenance check, then create a backup",
     "test_skills": "Run the per-skill Test on every skill: agent run + LLM judge → records verdict on the skill (pass/needs_work/fail/inconclusive). Advisory only — never rewrites or demotes anything.",
     "audit_skills": "Audit unaudited skills after enough new skills are added: test, narrow metadata, self-edit/retry, optional teacher rewrite, tag duplicates/trivial skills, and publish/draft using the auto-approve threshold.",
     "check_email_urgency": "Scan unread emails hourly, tag urgent/reply-soon/newsletter/marketing/spam, and send a reminder when a new email needs a fast reply.",

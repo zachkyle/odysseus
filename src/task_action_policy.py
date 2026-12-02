@@ -6,6 +6,7 @@ ADMIN_ONLY_TASK_ACTIONS = frozenset({
     "run_local",
     "run_script",
     "ssh_command",
+    "system_guardian",
     "cookbook_serve",
 })
 

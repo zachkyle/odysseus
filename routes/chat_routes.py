@@ -15,6 +15,8 @@ from fastapi import APIRouter, Request, HTTPException, Form, Query, Depends
 from fastapi.responses import StreamingResponse
 from pydantic import ValidationError
 
+from routes.sse_headers import sse_headers
+
 from core.models import ChatMessage
 from src.request_models import ChatRequest
 from src.llm_core import (
@@ -2484,6 +2486,52 @@ def setup_chat_routes(
     # POST /api/chat_stream
     # ------------------------------------------------------------------ #
     @router.post("/api/chat_stream")
+    async def _early_chat_stream(request: Request) -> StreamingResponse:
+        """Start the SSE response before the heavy chat preparation.
+
+        The prepared handler below does context building, RAG, web search and
+        tool policy work. Without this wrapper the browser waits for all of it
+        before it sees response headers. Send a comment line first so the
+        connection is established, then stream the prepared handler's body.
+        After that first byte the HTTP status is fixed at 200; preparation
+        failures are reported as SSE error frames that carry the original
+        status.
+        """
+        require_api_token_scope(request, "chat")
+        # Internal callers and unit tests invoke the prepared handler directly.
+        # Only a real ASGI request needs the early header flush.
+        if not hasattr(request, "scope") or request.scope.get("type") != "http":
+            return await chat_stream(request)
+        # Cache the body before the response starts. Starlette reads form and
+        # JSON data from this cache; after the first response byte the ASGI
+        # receive channel may no longer deliver the request body.
+        await request.body()
+
+        async def _prelude() -> AsyncGenerator[str, None]:
+            yield ": connected\n\n"
+            try:
+                prepared = await chat_stream(request)
+            except HTTPException as e:
+                payload = {"type": "error", "error": str(e.detail), "status": e.status_code}
+                yield f'event: error\ndata: {json.dumps(payload)}\n\n'
+                return
+            except Exception:
+                logger.exception("[chat_stream] preparation failed")
+                payload = {
+                    "type": "error",
+                    "error": "Chat preparation failed. Details are in the server log.",
+                    "status": 500,
+                }
+                yield f'event: error\ndata: {json.dumps(payload)}\n\n'
+                return
+            run_id = prepared.headers.get("X-Odysseus-Run-Id")
+            if run_id:
+                yield f'data: {json.dumps({"type": "run_id", "run_id": run_id})}\n\n'
+            async for chunk in prepared.body_iterator:
+                yield chunk
+
+        return StreamingResponse(_prelude(), media_type="text/event-stream", headers=sse_headers())
+
     async def chat_stream(request: Request) -> StreamingResponse:
         require_api_token_scope(request, "chat")
         body = None
@@ -2900,6 +2948,7 @@ def setup_chat_routes(
                     return StreamingResponse(
                         _tool_approval_resolution_stream(decision),
                         media_type="text/event-stream",
+                        headers=sse_headers(),
                     )
                 # Approval is a control-plane continuation, not a new user turn.
                 # Reuse the sealed interrupted request only for internal context,
@@ -4662,6 +4711,14 @@ def setup_chat_routes(
                     if _turn_contract is not None:
                         _forced_tools = set(_turn_contract.offered)
 
+                    from src.public_research_policy import (
+                        public_research_enabled_for_owner,
+                    )
+                    _public_research_allowed = (
+                        public_research_enabled_for_owner(_user)
+                        and not _delegated_credential
+                    )
+
                     async for chunk in _stream_agent_with_execution_bridge(
                         _external_execution_bridge(client_runtime_context),
                         sess.endpoint_url,
@@ -4702,6 +4759,7 @@ def setup_chat_routes(
                         uploaded_files=ctx.uploaded_files,
                         defer_context_shaping=_foreground_policy.enabled,
                         external_untrusted_context_seen=external_untrusted_context_seen,
+                        public_research_allowed=_public_research_allowed,
                         delegated_credential=_delegated_credential,
                         exact_approval=exact_tool_approval,
                         client_runtime_context=client_runtime_context,
@@ -5044,20 +5102,15 @@ def setup_chat_routes(
             compare_mode=compare_mode,
             client_runtime_context=client_runtime_context,
         ):
-            return StreamingResponse(_safe_stream(), media_type="text/event-stream", headers={
-                    "Cache-Control": "no-cache, no-transform",
-                    "X-Accel-Buffering": "no",
-                })
+            return StreamingResponse(_safe_stream(), media_type="text/event-stream", headers=sse_headers())
 
         _detached_run = agent_runs.start(session, _safe_stream())
         return StreamingResponse(
             agent_runs.subscribe(session, _detached_run),
             media_type="text/event-stream",
-            headers={
+            headers=sse_headers({
                 "X-Odysseus-Run-Id": _detached_run.run_id,
-                "Cache-Control": "no-cache, no-transform",
-                "X-Accel-Buffering": "no",
-            },
+            }),
         )
 
     # ------------------------------------------------------------------ #
@@ -5073,11 +5126,9 @@ def setup_chat_routes(
         return StreamingResponse(
             agent_runs.subscribe(session_id, _active_run),
             media_type="text/event-stream",
-            headers={
+            headers=sse_headers({
                 "X-Odysseus-Run-Id": _active_run.run_id,
-                "Cache-Control": "no-cache, no-transform",
-                "X-Accel-Buffering": "no",
-            },
+            }),
         )
 
     # ------------------------------------------------------------------ #
@@ -5267,6 +5318,6 @@ def setup_chat_routes(
                 logger.error("Rewrite stream error: %s", e)
                 yield f'event: error\ndata: {json.dumps({"error": str(e), "status": 500})}\n\n'
 
-        return StreamingResponse(stream_rewrite(), media_type="text/event-stream")
+        return StreamingResponse(stream_rewrite(), media_type="text/event-stream", headers=sse_headers())
 
     return router

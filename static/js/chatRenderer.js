@@ -14,6 +14,8 @@ import { loadPanel } from './panels.js?v=20260909movepicklayer1';
 import { matchModelKey } from './model/matchKey.js';
 import { getTools } from './appConfig.js';
 import { getShowPersonaName } from './presets.js?v=20260908personaname1';
+import { isOsirisTool, buildOsirisViewerHtml, supportsWebgl2 } from './osirisViewer.js';
+import { isOpenSkyPreviewTool, buildOpenSkyPreviewHtml } from './openskyPreviewViewer.js';
 
 const SEARCH_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/></svg>';
 const REPORT_ICON = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><line x1="10" y1="9" x2="8" y2="9"/></svg>';
@@ -1610,7 +1612,7 @@ export function buildSourcesBox(sources, type, expanded) {
   var arrow = expanded ? 'down' : 'right';
   var expandedClass = expanded ? ' expanded' : '';
   return '<div class="sources-section">'
-    + '<div class="sources-header" data-sources-id="' + id + '" onclick="window.toggleSources(\'' + id + '\')">'
+    + '<div class="sources-header" data-sources-id="' + id + '">'
     + '<div class="sources-header-left">' + SEARCH_ICON + '<span>' + count + ' ' + label + '</span></div>'
     + '<span class="sources-toggle" id="' + id + '-toggle" data-arrow="' + arrow + '"></span>'
     + '</div>'
@@ -1670,7 +1672,7 @@ export function buildFindingsBox(findings, expanded) {
   var arrow = expanded ? 'down' : 'right';
   var expandedClass = expanded ? ' expanded' : '';
   return '<div class="sources-section">'
-    + '<div class="sources-header" data-sources-id="' + id + '" onclick="window.toggleSources(\'' + id + '\')">'
+    + '<div class="sources-header" data-sources-id="' + id + '">'
     + '<div class="sources-header-left">' + FINDINGS_ICON + '<span>' + count + ' Raw collected findings</span></div>'
     + '<span class="sources-toggle" id="' + id + '-toggle" data-arrow="' + arrow + '"></span>'
     + '</div>'
@@ -1750,7 +1752,7 @@ function _appendReportButton(container, sessionId) {
 }
 
 window.toggleSources = function(id) {
-  // Debounce to prevent double-fire from both inline onclick and delegation
+  // Debounce to prevent rapid repeated delegated clicks
   var now = Date.now();
   if (window._lastSourcesToggle && now - window._lastSourcesToggle < 100) return;
   window._lastSourcesToggle = now;
@@ -3388,9 +3390,21 @@ export function addMessage(role, content, modelName, metadata) {
           for (const ev of roundTools) {
             if (ev.ask_user && !ev.ask_user.resolved) pendingAskUser = ev.ask_user;
             const ok = (ev.exit_code === 0 || ev.exit_code == null);
+            // Saved OSIRIS events reuse the live viewer. Raw output stays
+            // collapsed underneath, with neutral styling for successful calls.
+            const osirisHtml = isOsirisTool(ev.tool)
+              ? buildOsirisViewerHtml(ev, { webgl2: supportsWebgl2() })
+              : '';
+            const openskyHtml = isOpenSkyPreviewTool(ev.tool)
+              ? buildOpenSkyPreviewHtml(ev)
+              : '';
             let outHtml = '';
             if (!_suppressRawToolOutput(ev.tool, ok) && ev.output && ev.output.trim()) {
-              outHtml = `<details class="agent-tool-output"><summary>Output</summary><pre>${esc(ev.output)}</pre></details>`;
+              const detailsClass = osirisHtml
+                ? 'agent-tool-output osiris-raw-output'
+                : (openskyHtml ? 'agent-tool-output opensky-raw-output' : 'agent-tool-output');
+              const detailsLabel = osirisHtml ? 'Raw output' : (openskyHtml ? 'Metadata' : 'Output');
+              outHtml = `<details class="${detailsClass}"><summary>${detailsLabel}</summary><pre>${esc(ev.output)}</pre></details>`;
             }
             const screenshotSrc = safeToolScreenshotSrc(ev.screenshot);
             if (_isPrivateBrowserTool(ev.tool)) {
@@ -3400,6 +3414,8 @@ export function addMessage(role, content, modelName, metadata) {
             } else if (screenshotSrc) {
               outHtml += `<details class="agent-tool-output"><summary>Screenshot</summary><img src="${uiModule.esc(screenshotSrc)}" style="max-width:100%;border-radius:6px;margin-top:6px;border:1px solid var(--border)" /></details>`;
             }
+            if (osirisHtml) outHtml = osirisHtml + outHtml;
+            if (openskyHtml) outHtml = openskyHtml + outHtml;
             // File-write/edit diff (persisted in the tool event) \u2014 re-render it
             // so it survives reload, matching the live stream.
             let evDiffHtml = '';
@@ -3424,7 +3440,10 @@ export function addMessage(role, content, modelName, metadata) {
             }
             const node = document.createElement('div');
             const browserTool = _isPrivateBrowserTool(ev.tool);
-            node.className = 'agent-thread-node' + (ok ? '' : ' error') + (browserTool ? ' open browser-preview-node' : '');
+            node.className = 'agent-thread-node' + (ok ? '' : ' error')
+              + (browserTool ? ' open browser-preview-node' : '')
+              + (osirisHtml ? ' open osiris-tool-node' : '')
+              + (openskyHtml ? ' open opensky-tool-node' : '');
             // Hide raw JSON for high-level app tools and diffs; show the same
             // compact command summary that live streaming uses.
             const evToolInfo = _toolDisplayInfo(ev.tool, ev.command, ev);

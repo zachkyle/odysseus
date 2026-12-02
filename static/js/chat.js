@@ -38,9 +38,11 @@ import {
 import { createTerminalStreamError, isRecoverableStreamError } from './chatStreamErrors.js';
 import { loadPanel } from './panels.js?v=20260909movepicklayer1';
 import { invalidateSettings } from './appConfig.js';
+import { isOsirisTool, buildOsirisViewerHtml, supportsWebgl2 } from './osirisViewer.js';
+import { isOpenSkyPreviewTool, buildOpenSkyPreviewHtml } from './openskyPreviewViewer.js';
 
   const RESEARCH_TIMEOUT_MS = 360000;
-  const DEFAULT_TIMEOUT_MS = 120000;
+  const DEFAULT_TIMEOUT_MS = 180000;
   const RUN_ID_ABORT_GRACE_MS = 2000; // timeout waits this long for a run-id header before hard-aborting
   const RESEARCH_SVG = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/></svg>';
 
@@ -2246,7 +2248,10 @@ import { invalidateSettings } from './appConfig.js';
     let _closeOpenThinkingMarkup = () => {};
     let _endThinkingOnTerminalPath = () => {};
     let timeoutId = null;
-    let responseTimeoutCleared = false;
+    let totalTimeoutId = null;
+    let _armIdleTimeout = () => {};
+    let _isAgentForStream = false;
+    const IDLE_TIMEOUT_MS = 60000;
     let clearResponseTimeout = () => {};
     let firstTokenWaitTimers = [];
     let _ttftDisplayTimer = null;
@@ -2705,10 +2710,14 @@ import { invalidateSettings } from './appConfig.js';
 
 	      const _tState = Storage.loadToggleState();
 	      const _isAgent = (_tState.mode || 'chat') === 'agent' || !!_tState.plan_mode || workspaceAgentIntent;
+	      _isAgentForStream = _isAgent;
 
-      // Timeout: 6 min for research and agent mode, 3 min otherwise
+      // Total cap: 6 min for research and agent mode, 3 min otherwise.
+      // A separate idle timer starts on the first meaningful event, then resets
+      // as later work arrives. The SSE prelude alone must not start that timer.
       const timeoutMs = el('research-toggle').checked || _isAgent ? RESEARCH_TIMEOUT_MS : DEFAULT_TIMEOUT_MS;
-      timeoutId = setTimeout(() => {
+      const _onStreamTimeout = () => {
+        clearResponseTimeout();
         if (!abortCtrl.signal.aborted) {
           timedOut = true;
           abortCtrl._reason = 'timeout';
@@ -2735,11 +2744,15 @@ import { invalidateSettings } from './appConfig.js';
             }, RUN_ID_ABORT_GRACE_MS);
           }
         }
-      }, timeoutMs);
-      clearResponseTimeout = () => {
-        if (responseTimeoutCleared) return;
-        responseTimeoutCleared = true;
+      };
+      totalTimeoutId = setTimeout(_onStreamTimeout, timeoutMs);
+      _armIdleTimeout = () => {
         clearTimeout(timeoutId);
+        timeoutId = setTimeout(_onStreamTimeout, IDLE_TIMEOUT_MS);
+      };
+      clearResponseTimeout = () => {
+        clearTimeout(timeoutId);
+        clearTimeout(totalTimeoutId);
       };
       
       const box = el('chat-history');
@@ -4016,8 +4029,13 @@ import { invalidateSettings } from './appConfig.js';
                 if (spinner && spinner.element) spinner.destroy();
                 break;
               }
-              if (json.delta || json.type === 'final_response' || json.type === 'agent_prep' || json.type === 'tool_approval_resolved' || json.type === 'generated_image' || json.type === 'tool_start' || json.type === 'tool_output' || json.type === 'tool_progress' || json.type === 'editor_progress' || json.type === 'agent_step' || json.type === 'loop_breaker_triggered' || json.type === 'intent_nudge_exhausted' || json.type === 'doc_stream_open' || json.type === 'doc_stream_delta' || json.type === 'research_progress') {
-                clearResponseTimeout();
+              const _isMetadataOnlyEvent = json.type === 'agent_prep' || json.type === 'tool_approval_resolved' || json.type === 'tool_start';
+              if (_isMetadataOnlyEvent) {
+                // Metadata says work started, not that work arrived. Keep the
+                // first-token wait visible and leave the idle timer disarmed.
+                clearProcessingProbe();
+              } else if (json.delta || json.type === 'final_response' || json.type === 'generated_image' || json.type === 'tool_output' || json.type === 'tool_progress' || json.type === 'editor_progress' || json.type === 'agent_step' || json.type === 'loop_breaker_triggered' || json.type === 'intent_nudge_exhausted' || json.type === 'doc_stream_open' || json.type === 'doc_stream_delta' || json.type === 'research_progress') {
+                _armIdleTimeout();
                 clearProcessingProbe();
                 clearFirstTokenWaitTimers();
               }
@@ -4462,6 +4480,11 @@ import { invalidateSettings } from './appConfig.js';
                   6000
                 );
                 continue;
+              } else if (json.type === 'run_id') {
+                // Detached runs send the run id in-band because the response
+                // headers are flushed before preparation finishes.
+                if (json.run_id) _rememberStreamRunId(streamSessionId, json.run_id, streamGeneration);
+                continue;
               } else if (json.type === 'model_info') {
                 // Update role label with model name as soon as we know it
                 if (!_isBg && holder) {
@@ -4902,10 +4925,28 @@ import { invalidateSettings } from './appConfig.js';
                   }
                   const ok = (json.exit_code === 0 || json.exit_code == null);
                   const cmd = json.command || '';
+                  // OSIRIS results get a map/table viewer. The original text
+                  // stays in a collapsed details block as a fallback, with
+                  // neutral chrome so a successful result does not look like
+                  // an error.
+                  const osirisHtml = isOsirisTool(json.tool)
+                    ? buildOsirisViewerHtml(json, { webgl2: supportsWebgl2() })
+                    : '';
+                  // OpenSky previews stream the raw HTTP response into a
+                  // sandboxed viewer. Chat keeps only this compact metadata.
+                  const openskyHtml = isOpenSkyPreviewTool(json.tool)
+                    ? buildOpenSkyPreviewHtml(json)
+                    : '';
                   let outHtml = '';
                   if (!_suppressRawToolOutput(json.tool, ok) && json.output && json.output.trim()) {
-                    outHtml = `<details class="agent-tool-output"><summary>Output</summary><pre>${esc(json.output)}</pre></details>`;
+                    const detailsClass = osirisHtml
+                      ? 'agent-tool-output osiris-raw-output'
+                      : (openskyHtml ? 'agent-tool-output opensky-raw-output' : 'agent-tool-output');
+                    const detailsLabel = osirisHtml ? 'Raw output' : (openskyHtml ? 'Metadata' : 'Output');
+                    outHtml = `<details class="${detailsClass}"><summary>${detailsLabel}</summary><pre>${esc(json.output)}</pre></details>`;
                   }
+                  if (osirisHtml) outHtml = osirisHtml + outHtml;
+                  if (openskyHtml) outHtml = openskyHtml + outHtml;
                   // File-write diff (write_file): show a before/after unified diff.
                   let diffHtml = '';
                   if (json.diff && json.diff.text) {
@@ -4945,8 +4986,8 @@ import { invalidateSettings } from './appConfig.js';
 	                  if (browserTool) {
                     outHtml = _privateBrowserPreviewHtml(cmd, json.screenshot) + outHtml;
                   }
-	                  const _wasOpen = currentToolBubble.classList.contains('open') || browserTool;
-                  currentToolBubble.className = 'agent-thread-node' + (ok ? '' : ' error') + (_wasOpen ? ' open' : '') + (browserTool ? ' browser-preview-node' : '');
+	                  const _wasOpen = currentToolBubble.classList.contains('open') || browserTool || !!osirisHtml || !!openskyHtml;
+                  currentToolBubble.className = 'agent-thread-node' + (ok ? '' : ' error') + (_wasOpen ? ' open' : '') + (browserTool ? ' browser-preview-node' : '') + (osirisHtml ? ' osiris-tool-node' : '') + (openskyHtml ? ' opensky-tool-node' : '');
                   currentToolBubble.innerHTML = `<div class="agent-thread-dot"></div><div class="agent-thread-header"><span class="agent-thread-icon">${ok ? '\u2713' : '\u2717'}</span>${toolIcon2}<span class="agent-thread-tool">${esc(toolInfo2.label || json.tool)}</span>${toolHeaderAction2}<span class="agent-thread-status">${ok ? 'done' : 'failed'}</span><span class="agent-thread-chevron" aria-hidden="true"></span></div><div class="agent-thread-content">${cmdHtml2}${outHtml}${diffHtml}</div>`;
                   // Reset so thinking spinner between tools says "Thinking" not the old tool's label
                   _lastToolName = '';
@@ -5697,7 +5738,7 @@ import { invalidateSettings } from './appConfig.js';
           const abortReason = abortCtrl._reason || '';
           // Timeout-triggered aborts should remain visible instead of disappearing.
           if (timedOut || abortReason === 'timeout') {
-            const timeoutMsg = _isAgent
+            const timeoutMsg = _isAgentForStream
               ? 'Agent response timed out. Try again, switch to a faster model, or reduce tool usage.'
               : 'Response timed out. Try again.';
 
@@ -6148,7 +6189,17 @@ import { invalidateSettings } from './appConfig.js';
         cache: 'no-store',
       });
       if (!_getForegroundStreamState() || _backgroundStreams.has(sid)) return;
-      if (res.status !== 404) return;
+      if (!res.ok && res.status !== 404) return;
+      let noServerStream = res.status === 404;
+      if (!noServerStream) {
+        try {
+          const body = await res.json();
+          noServerStream = String(body?.status || '') !== 'streaming';
+        } catch {
+          return;
+        }
+      }
+      if (!noServerStream) return;
 
       console.warn('[stream-watchdog] Local stream was stale and server has no active stream. Unlocking composer.');
       if (active.abortCtrl && !active.abortCtrl.signal.aborted) {

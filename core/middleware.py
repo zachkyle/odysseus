@@ -20,6 +20,107 @@ from src.owner_identity import INTERNAL_TOOL_USER, auth_disabled
 INTERNAL_TOOL_TOKEN = os.environ.get("ODYSSEUS_INTERNAL_TOKEN") or secrets.token_hex(32)
 INTERNAL_TOOL_HEADER = "X-Odysseus-Internal-Token"
 
+# The OSIRIS UI is loaded in a sandboxed iframe from a distinct loopback host.
+# That host is routed only to the read-only OSIRIS proxy, so the iframe cannot
+# receive the main app's session cookie.
+OSIRIS_PROXY_HOST = os.getenv("OSIRIS_PROXY_HOST", "osiris.localhost").strip().rstrip(".").lower()
+OSIRIS_PROXY_ROUTE_PREFIX = "/__osiris_proxy__"
+
+# OpenSky previews use the same isolation pattern. The viewer host receives no
+# Odysseus session cookie, and the route serves only staged public GET data.
+OPENSKY_VIEWER_HOST = os.getenv("OPENSKY_VIEWER_HOST", "opensky.localhost").strip().rstrip(".").lower()
+OPENSKY_VIEWER_ROUTE_PREFIX = "/__opensky_viewer__"
+
+
+def _host_without_port(host: str) -> str:
+    return (host or "").split(":", 1)[0].rstrip(".").lower()
+
+
+def osiris_proxy_origin(request) -> str:
+    """Return the browser origin used for the OSIRIS iframe."""
+    configured = os.getenv("OSIRIS_PROXY_ORIGIN", "").strip()
+    if configured:
+        return configured.rstrip("/")
+    secure = request.url.scheme == "https" or request.headers.get("X-Forwarded-Proto") == "https"
+    port = request.url.port
+    default_port = 443 if secure else 80
+    authority = OSIRIS_PROXY_HOST
+    if port and port != default_port:
+        authority = f"{authority}:{port}"
+    return f"{'https' if secure else 'http'}://{authority}"
+
+
+def opensky_viewer_origin(request) -> str:
+    """Return the browser origin used for the OpenSky preview viewer."""
+    configured = os.getenv("OPENSKY_VIEWER_ORIGIN", "").strip()
+    if configured:
+        return configured.rstrip("/")
+    secure = request.url.scheme == "https" or request.headers.get("X-Forwarded-Proto") == "https"
+    port = request.url.port
+    default_port = 443 if secure else 80
+    authority = OPENSKY_VIEWER_HOST
+    if port and port != default_port:
+        authority = f"{authority}:{port}"
+    return f"{'https' if secure else 'http'}://{authority}"
+
+
+def osiris_proxy_parent_origins(request) -> str:
+    """Return the CSP sources allowed to frame the read-only proxy viewers."""
+    configured = os.getenv("OSIRIS_PROXY_PARENT_ORIGINS", "").split()
+    if configured:
+        return " ".join(item.rstrip("/") for item in configured)
+    secure = request.url.scheme == "https" or request.headers.get("X-Forwarded-Proto") == "https"
+    port = request.url.port
+    default_port = 443 if secure else 80
+    scheme = "https" if secure else "http"
+    origins = []
+    for host in ("127.0.0.1", "localhost"):
+        authority = host if not port or port == default_port else f"{host}:{port}"
+        origins.append(f"{scheme}://{authority}")
+    return " ".join(origins)
+
+
+class OsirisProxyHostMiddleware(BaseHTTPMiddleware):
+    """Route requests for the dedicated OSIRIS iframe host to the proxy.
+
+    The rewrite runs before authentication. The proxy route itself is auth
+    exempt and forwards no cookies, authorization headers or other credentials.
+    """
+
+    async def dispatch(self, request, call_next):
+        host = _host_without_port(request.headers.get("host", ""))
+        if host != OSIRIS_PROXY_HOST:
+            return await call_next(request)
+        if request.method not in {"GET", "HEAD"}:
+            from starlette.responses import JSONResponse
+            return JSONResponse(status_code=405, content={"detail": "OSIRIS proxy is read-only"})
+
+        root_path = str(request.scope.get("root_path") or "")
+        application_path = get_application_route_path(request.scope)
+        request.scope["osiris_proxy"] = True
+        request.scope["osiris_proxy_target"] = application_path or "/"
+        request.scope["path"] = f"{root_path}{OSIRIS_PROXY_ROUTE_PREFIX}{application_path or '/'}"
+        return await call_next(request)
+
+
+class OpenSkyViewerHostMiddleware(BaseHTTPMiddleware):
+    """Mark requests for the dedicated OpenSky preview viewer host.
+
+    The viewer is auth exempt. It serves only staged public GET data from a
+    random preview ID and never forwards cookies or credentials.
+    """
+
+    async def dispatch(self, request, call_next):
+        host = _host_without_port(request.headers.get("host", ""))
+        if host != OPENSKY_VIEWER_HOST:
+            return await call_next(request)
+        if request.method not in {"GET", "HEAD"}:
+            from starlette.responses import JSONResponse
+            return JSONResponse(status_code=405, content={"detail": "OpenSky viewer is read-only"})
+
+        request.scope["opensky_viewer"] = True
+        return await call_next(request)
+
 
 def get_application_route_path(scope: Mapping[str, object]) -> str:
     """Return the application-relative path used by Starlette routing.
@@ -99,6 +200,11 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         is_document_pdf_preview = path.startswith("/api/document/") and path.endswith("/render-pdf")
         # Visual report pages are self-contained HTML — need inline scripts + external images
         is_report = path.startswith("/api/research/report/")
+        is_osiris_proxy = path.startswith(OSIRIS_PROXY_ROUTE_PREFIX)
+        is_opensky_viewer = (
+            request.scope.get("opensky_viewer") is True
+            or path.startswith(OPENSKY_VIEWER_ROUTE_PREFIX)
+        )
 
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "no-referrer"
@@ -130,6 +236,35 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
                 "default-src 'none'; "
                 "frame-ancestors 'self'"
             )
+        elif is_opensky_viewer:
+            # The viewer owns its origin. It reads only same-origin staged data.
+            # No X-Frame-Options header is sent. The parent app is a different
+            # loopback host, and CSP frame-ancestors limits who may embed it.
+            response.headers["Content-Security-Policy"] = (
+                "default-src 'self'; "
+                "script-src 'unsafe-inline'; "
+                "style-src 'unsafe-inline'; "
+                "font-src 'self'; "
+                "img-src 'self' data:; "
+                "connect-src 'self'; "
+                f"frame-ancestors {osiris_proxy_parent_origins(request)}"
+            )
+        elif is_osiris_proxy:
+            # The proxied OSIRIS page owns its origin. All of its scripts,
+            # assets and API calls stay on that origin through the proxy.
+            # No X-Frame-Options header is sent: the parent app is a different
+            # loopback host, and CSP frame-ancestors limits who may embed it.
+            response.headers["Content-Security-Policy"] = (
+                "default-src 'self'; "
+                "script-src 'self' 'unsafe-inline' 'unsafe-eval'; "
+                "style-src 'self' 'unsafe-inline' https:; "
+                "font-src 'self' data: https:; "
+                "img-src 'self' data: blob: https:; "
+                "media-src 'self' blob:; "
+                "connect-src 'self'; "
+                "worker-src 'self' blob:; "
+                f"frame-ancestors {osiris_proxy_parent_origins(request)}"
+            )
         else:
             response.headers["X-Frame-Options"] = "DENY"
             # NOTE: `style-src 'unsafe-inline'` is intentionally retained.
@@ -146,7 +281,7 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
                 "img-src 'self' data: blob: https:; "
                 "media-src 'self' blob:; "
                 "connect-src 'self'; "
-                "frame-src 'self'; "
+                f"frame-src 'self' {osiris_proxy_origin(request)} {opensky_viewer_origin(request)}; "
                 "frame-ancestors 'none'"
             )
         return response

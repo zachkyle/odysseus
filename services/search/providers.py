@@ -12,6 +12,7 @@ from bs4 import BeautifulSoup
 
 from src.constants import SEARXNG_INSTANCE, REQUEST_TIMEOUT, WEB_FETCH_USER_AGENT
 from .analytics import RateLimitError, error_logger
+from .budget import remaining_search_time, search_budget_exhausted
 from .query import build_enhanced_query
 
 logger = logging.getLogger(__name__)
@@ -254,11 +255,14 @@ def searxng_search_api(query: str, count: Optional[int] = None, categories: str 
             ]
 
         def _run(search_params):
+            timeout = remaining_search_time(15)
+            if timeout <= 0:
+                raise RuntimeError("SearXNG search budget exhausted")
             response = httpx.get(
                 f"{instance}/search",
                 params=search_params,
                 headers=headers or None,
-                timeout=15,
+                timeout=timeout,
             )
             response.raise_for_status()
             data = response.json()
@@ -266,7 +270,7 @@ def searxng_search_api(query: str, count: Optional[int] = None, categories: str 
 
         active_params = params
         parsed, data = _run(active_params)
-        if not parsed and active_params.get("categories") == "news":
+        if not parsed and not search_budget_exhausted() and active_params.get("categories") == "news":
             # Some self-hosted SearXNG configs have no working news engines.
             # Fall back to the known-good general engines before reporting an
             # empty search, otherwise common queries like "Canada news" fail.
@@ -279,7 +283,7 @@ def searxng_search_api(query: str, count: Optional[int] = None, categories: str 
             )
             active_params = fallback
             parsed, data = _run(active_params)
-        if not parsed and active_params.get("language"):
+        if not parsed and not search_budget_exhausted() and active_params.get("language"):
             fallback = dict(active_params)
             fallback.pop("language", None)
             logger.info(
@@ -288,7 +292,7 @@ def searxng_search_api(query: str, count: Optional[int] = None, categories: str 
             )
             active_params = fallback
             parsed, data = _run(active_params)
-        if not parsed and active_params.get("engines"):
+        if not parsed and not search_budget_exhausted() and active_params.get("engines"):
             fallback = dict(active_params)
             fallback.pop("engines", None)
             logger.info(
@@ -304,6 +308,8 @@ def searxng_search_api(query: str, count: Optional[int] = None, categories: str 
         return parsed
     except Exception as e:
         logger.warning(f"SearXNG JSON API search failed: {e}")
+        if search_budget_exhausted():
+            return []
         html_results = searxng_search(query, max_results=count, search_params=active_params)
         if html_results:
             logger.info(f"SearXNG HTML fallback returned {len(html_results)} results for: {query}")
@@ -323,11 +329,14 @@ def searxng_search(query, max_results=10, *, search_params=None):
               if key in {'categories', 'engines', 'language', 'time_range'}}
     params.update({'q': query, 'safesearch': _safesearch_for('searxng')})
     try:
+        timeout = remaining_search_time(10)
+        if timeout <= 0:
+            return []
         response = httpx.get(
             f"{instance}/search",
             params=params,
             headers=req_headers,
-            timeout=10,
+            timeout=timeout,
         )
         if response.is_success:
             soup = BeautifulSoup(response.text, "html.parser")

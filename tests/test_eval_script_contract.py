@@ -10,7 +10,7 @@ from scripts.eval_odysseus_tool_use import (
     _tool_sequence_matches,
     run_case,
 )
-from scripts.eval_odysseus_crud import build_summary
+from scripts.eval_odysseus_crud import build_summary, events
 from scripts.eval_qwen35_tool_router_extended import cleanup_notes
 
 
@@ -63,6 +63,24 @@ def test_eval_sse_parser_preserves_standard_event_name() -> None:
             "type": "error",
             "error": "upstream unavailable",
             "status": 502,
+        }
+    ]
+
+
+def test_crud_evaluator_keeps_typed_error_frames() -> None:
+    class Response:
+        def iter_lines(self):
+            return iter((
+                "event: error",
+                'data: {"type":"error","error":"chat preparation failed","status":500}',
+                "",
+            ))
+
+    assert list(events(Response())) == [
+        {
+            "type": "error",
+            "error": "chat preparation failed",
+            "status": 500,
         }
     ]
 

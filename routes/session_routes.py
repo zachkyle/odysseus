@@ -9,6 +9,7 @@ from datetime import datetime
 from fastapi import APIRouter, Form, HTTPException, Response, Request, Depends, Query
 import logging
 
+from src.retry_backoff import jittered_delay
 from core.session_manager import SessionManager
 from core.models import ChatMessage
 from src.request_models import SessionResponse
@@ -316,7 +317,7 @@ def _persist_session_headers(session_id: str, headers: dict | None) -> bool:
                 break
             if "database is locked" not in str(exc).lower():
                 break
-            time.sleep(delays[attempt])
+            time.sleep(jittered_delay(1, delays[attempt], jitter=0.25))
         finally:
             db.close()
 

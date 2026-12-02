@@ -733,6 +733,11 @@ VARIABLE_NOTES: dict[str, tuple[str, str, str]] = {
         "Forces the search provider, overriding the Settings value. Empty keeps the "
         "UI authoritative, which is what a normal install wants.",
     ),
+    "ODYSSEUS_SEARCH_TOTAL_BUDGET": (
+        "Search", USER,
+        "Seconds allowed for the SearXNG calls in one user-facing web search, "
+        "including retries and fallback. Other providers keep their own timeouts.",
+    ),
 
     # -- Memory and skills --------------------------------------------------
     "ODYSSEUS_SKILL_SEMANTIC_RETRIEVAL": (
@@ -751,6 +756,26 @@ VARIABLE_NOTES: dict[str, tuple[str, str, str]] = {
         "Speech and vision models", USER,
         "Default speech-to-text model for media transcription when the tool call "
         "does not name one.",
+    ),
+    "ODYSSEUS_FW_MODEL": (
+        "Speech and vision models", USER,
+        "Model path mounted into the local Faster Whisper speech-to-text worker.",
+    ),
+    "ODYSSEUS_FW_PYTHON": (
+        "Speech and vision models", INTERNAL,
+        "Python interpreter the app uses to start the local Faster Whisper worker.",
+    ),
+    "ODYSSEUS_FW_WORKER": (
+        "Speech and vision models", INTERNAL,
+        "Script path the app uses to start the local Faster Whisper worker.",
+    ),
+    "ODYSSEUS_FW_CPU_THREADS": (
+        "Speech and vision models", INTERNAL,
+        "CPU threads the local Faster Whisper worker uses for transcription.",
+    ),
+    "ODYSSEUS_FW_TIMEOUT": (
+        "Speech and vision models", INTERNAL,
+        "Seconds the app waits for one response from the local Faster Whisper worker.",
     ),
     "ODYSSEUS_TTS_CACHE_MAX_BYTES": (
         "Speech and vision models", USER,

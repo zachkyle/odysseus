@@ -1,5 +1,8 @@
-av==10.*
-ctranslate2>=3.22,<4
-huggingface_hub>=0.13
-tokenizers>=0.13,<0.16
-onnxruntime>=1.14,<2
+# Mirrors the isolated worker venv in docker/faster-whisper-requirements.txt.
+# The Dockerfile installs those hashed wheels and this source with --no-deps;
+# keep these exact versions aligned so an ad-hoc source build is reproducible.
+av==18.1.1
+ctranslate2==4.9.1
+huggingface_hub==2.4.0
+tokenizers==0.23.3
+onnxruntime==1.32.0

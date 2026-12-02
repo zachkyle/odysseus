@@ -24,7 +24,11 @@ from src.tool_approval_scopes import (
     ToolApprovalScope,
     scope_for_decision,
 )
-from src.tool_capabilities import ToolCapabilities, capabilities_for_action
+from src.tool_capabilities import (
+    ToolCapabilities,
+    capabilities_for_action,
+    tool_risk_summary,
+)
 from src.agent_runtime.authority import RequestAuthority
 
 if TYPE_CHECKING:
@@ -194,6 +198,14 @@ class PendingToolApproval:
     browser_operation: BoundBrowserOperation | None = None
 
     def public_payload(self, *, reason: str | None = None) -> dict[str, Any]:
+        base_description = reason or (
+            "Untrusted context influenced this run, so continuing with "
+            "otherwise-gated actions needs your explicit approval."
+        )
+        risk = tool_risk_summary(self.tool_name, self.content)
+        description = base_description
+        if risk:
+            description = f"{base_description} Risk: {risk}."
         return {
             "kind": "tool_approval",
             "approval_id": self.approval_id,
@@ -202,10 +214,7 @@ class PendingToolApproval:
             # this exact chat and prevents inheritance by a forked session.
             "session_id": self.session_id,
             "question": "Allow this task to continue?",
-            "description": reason or (
-                "Untrusted context influenced this run, so continuing with "
-                "otherwise-gated actions needs your explicit approval."
-            ),
+            "description": description,
             "options": [
                 {
                     "label": "Allow for this task",

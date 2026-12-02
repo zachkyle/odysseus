@@ -21,7 +21,7 @@ described as a switch that turns something off, the read rejects `0`, `false`,
 `no` and `off` and treats everything else as on. The `Default` column is the
 value the code falls back to when the variable is unset, quoted from the source.
 
-The source tree reads **117** `ODYSSEUS_*` variables: 81 an operator may want to set, and 36 that are internal - sentinels, fixture switches, capture hooks and development tooling. The internal ones are listed too, in their own section, so this page can be checked against the source mechanically.
+The source tree reads **123** `ODYSSEUS_*` variables: 83 an operator may want to set, and 40 that are internal - sentinels, fixture switches, capture hooks and development tooling. The internal ones are listed too, in their own section, so this page can be checked against the source mechanically.
 
 > This page is generated. Edit `scripts/generate_env_reference.py` and
 > re-run it; `tests/test_env_reference.py` enforces that the committed page
@@ -147,6 +147,7 @@ The source tree reads **117** `ODYSSEUS_*` variables: 81 an operator may want to
 | Variable | Default | Read in | What it does |
 |---|---|---|---|
 | `ODYSSEUS_SEARCH_PROVIDER` | `''` | `services/search/providers.py` | Forces the search provider, overriding the Settings value. Empty keeps the UI authoritative, which is what a normal install wants. |
+| `ODYSSEUS_SEARCH_TOTAL_BUDGET` | `'30'` | `src/constants.py` (+1 more) | Seconds allowed for the SearXNG calls in one user-facing web search, including retries and fallback. Other providers keep their own timeouts. |
 
 ### Memory and skills
 
@@ -161,6 +162,7 @@ The source tree reads **117** `ODYSSEUS_*` variables: 81 an operator may want to
 
 | Variable | Default | Read in | What it does |
 |---|---|---|---|
+| `ODYSSEUS_FW_MODEL` | `'/opt/faster-whisper/tiny'` | `services/stt/faster_whisper_worker.py` (+1 more) | Model path mounted into the local Faster Whisper speech-to-text worker. |
 | `ODYSSEUS_GROUNDING_MODEL` | `'google/owlvit-base-patch32'` | `routes/gallery/gallery_routes.py` | Object-grounding model id the gallery loads for text-driven selection. |
 | `ODYSSEUS_SAM_MODEL` | `'facebook/sam-vit-base'` | `routes/gallery/gallery_routes.py` | Segmentation model id the gallery loads for subject selection. |
 | `ODYSSEUS_STT_MODEL` | *unset* | `src/agent_tools/media_tools.py` | Default speech-to-text model for media transcription when the tool call does not name one. |
@@ -206,6 +208,15 @@ Listed for completeness. Setting one of these on a real install is either a no-o
 | Variable | Default | Read in | What it does |
 |---|---|---|---|
 | `ODYSSEUS_EMAIL_FIXTURE` | *unset* | `mcp_servers/email_server.py` (+4 more) | Exactly `1`, plus a fixture file on disk, makes the email MCP server serve fixtures instead of a real mailbox. |
+
+### Speech and vision models
+
+| Variable | Default | Read in | What it does |
+|---|---|---|---|
+| `ODYSSEUS_FW_CPU_THREADS` | `'4'` | `services/stt/faster_whisper_worker.py` (+1 more) | CPU threads the local Faster Whisper worker uses for transcription. |
+| `ODYSSEUS_FW_PYTHON` | `'/opt/faster-whisper/venv/bin/python'` | `services/stt/stt_service.py` | Python interpreter the app uses to start the local Faster Whisper worker. |
+| `ODYSSEUS_FW_TIMEOUT` | `'30'` | `services/stt/stt_service.py` | Seconds the app waits for one response from the local Faster Whisper worker. |
+| `ODYSSEUS_FW_WORKER` | `'/app/services/stt/faster_whisper_worker.py'` | `services/stt/stt_service.py` | Script path the app uses to start the local Faster Whisper worker. |
 
 ### Testing, capture and development tooling
 
@@ -265,7 +276,7 @@ reads three ways, because no single pattern covers the codebase:
   lines, so one read lives inside a string literal.
 
 The three passes are not redundancy. A line-based grep for a direct
-`os.environ.get("ODYSSEUS_...` call finds 87 of the 117 variables on this
+`os.environ.get("ODYSSEUS_...` call finds 91 of the 123 variables on this
 page. What it misses is reads through an env-reader helper, reads whose call
 spans more than one line, reads whose variable name is held in a module
 constant, and reads through a mapping passed in as an argument - which is the

@@ -16,6 +16,11 @@ from enum import Enum
 from types import MappingProxyType
 from typing import Any, Iterable, Mapping
 
+from src.public_research_policy import (
+    OPENSKY_MCP_TOOL_NAMES,
+    OSIRIS_MCP_TOOL_NAMES,
+    is_narrow_public_research_call,
+)
 from src.tool_approval_scopes import CHAT_SESSION_APPROVAL_CONTEXT_MARKER
 from src.tool_security import BUILTIN_EMAIL_TOOLS, is_public_blocked_tool
 
@@ -276,6 +281,24 @@ _register(
     result_integrity=ResultIntegrity.EXTERNAL_UNTRUSTED,
 )
 
+
+# OSIRIS adapter calls are keyless GETs to fixed public endpoints. They are
+# read-only, but their JSON is remote content and stays externally untrusted.
+_OSIRIS_MCP_READ_CAPABILITIES = _capabilities(
+    ToolEffect.BROKERED_NETWORK_READ,
+    result_integrity=ResultIntegrity.EXTERNAL_UNTRUSTED,
+)
+for _osiris_tool_name in OSIRIS_MCP_TOOL_NAMES:
+    _REGISTRY[_osiris_tool_name] = _OSIRIS_MCP_READ_CAPABILITIES
+
+# OpenSky adapter calls are authenticated GETs to fixed public endpoints. They
+# are read-only, but their JSON is remote content and stays externally untrusted.
+_OPENSKY_MCP_READ_CAPABILITIES = _capabilities(
+    ToolEffect.BROKERED_NETWORK_READ,
+    result_integrity=ResultIntegrity.EXTERNAL_UNTRUSTED,
+)
+for _opensky_tool_name in OPENSKY_MCP_TOOL_NAMES:
+    _REGISTRY[_opensky_tool_name] = _OPENSKY_MCP_READ_CAPABILITIES
 
 TOOL_CAPABILITIES: Mapping[str, ToolCapabilities] = MappingProxyType(dict(_REGISTRY))
 KNOWN_CAPABILITY_TOOLS = frozenset(TOOL_CAPABILITIES)
@@ -763,6 +786,36 @@ def delegated_tool_is_blocked(tool_name: Any, content: Any = None) -> bool:
     )
 
 
+_TOOL_EFFECT_RISKS: Mapping[ToolEffect, str] = MappingProxyType(
+    {
+        ToolEffect.READ_PRIVATE: "can read private user data",
+        ToolEffect.WRITE_WORKSPACE: "can change workspace files",
+        ToolEffect.WRITE_PRIVATE: "can change saved user data",
+        ToolEffect.EXECUTE_CODE: "can run code",
+        ToolEffect.NETWORK_EGRESS: "can send data to an external host",
+        ToolEffect.EXTERNAL_SIDE_EFFECT: "can change an external system",
+        ToolEffect.UI_SIDE_EFFECT: "can change the interface or app controls",
+        ToolEffect.ADMIN_CHANGE: "can change app or model settings",
+        ToolEffect.DESTRUCTIVE: "can delete data",
+    }
+)
+
+
+def tool_risk_summary(tool_name: Any, content: Any = None) -> str:
+    """Return a short risk statement for an approval card."""
+    capabilities = capabilities_for_action(tool_name, content)
+    risks: list[str] = []
+    if not capabilities.known:
+        risks.append("tool has no verified capability metadata")
+    for effect in sorted(capabilities.effects, key=lambda item: item.value):
+        note = _TOOL_EFFECT_RISKS.get(effect)
+        if note and note not in risks:
+            risks.append(note)
+    if capabilities.result_integrity is not ResultIntegrity.SYSTEM:
+        risks.append("tool output may contain untrusted text")
+    return "; ".join(risks)
+
+
 @dataclass
 class ToolRunSecurityContext:
     """Server-owned integrity state for one agent run."""
@@ -779,6 +832,10 @@ class ToolRunSecurityContext:
     # The bypass affects only this automatic gate; current tool policy, ownership,
     # workspace confinement, and execution/sandbox restrictions still apply.
     approval_gate_bypassed: bool = False
+    # Owner setting for narrow, read-only public research. It does not bypass
+    # the gate for unknown tools, private data, writes, shell, or arbitrary
+    # network destinations.
+    public_research_allowed: bool = False
     # Driven by a bearer API token, not a person at a browser. Privileged
     # tools are refused outright and no approval can lift that.
     delegated_credential: bool = False
@@ -866,6 +923,10 @@ class ToolRunSecurityContext:
                 False,
                 "external untrusted context blocks unknown/high-impact tool",
             )
+        if self.public_research_allowed and is_narrow_public_research_call(
+            tool_name, content
+        ):
+            return ToolGateDecision(True, "narrow public research read")
         blocked_effects = capabilities.effects & POST_EXTERNAL_BLOCKED_EFFECTS
         if blocked_effects:
             effects = ", ".join(sorted(effect.value for effect in blocked_effects))

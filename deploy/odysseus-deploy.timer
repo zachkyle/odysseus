@@ -1,0 +1,12 @@
+[Unit]
+Description=Check for a green Odysseus commit every 10 minutes
+Documentation=file:///home/opc/odysseus/plans/ODYSSEUS_EXTERNAL_AGENT_PIPELINE.md
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=10min
+AccuracySec=1min
+Unit=odysseus-deploy.service
+
+[Install]
+WantedBy=timers.target

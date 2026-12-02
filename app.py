@@ -70,6 +70,10 @@ from core.constants import (
 )
 from core.database import SessionLocal, ApiToken
 from core.middleware import (
+    OSIRIS_PROXY_ROUTE_PREFIX,
+    OPENSKY_VIEWER_ROUTE_PREFIX,
+    OpenSkyViewerHostMiddleware,
+    OsirisProxyHostMiddleware,
     SecurityHeadersMiddleware,
     get_application_route_path,
     is_cors_preflight,
@@ -191,6 +195,7 @@ _TIMEOUT_EXEMPT_PREFIXES = (
     "/api/upload",          # large files
     "/api/image",           # diffusion proxies (inpaint/harmonize/upscale/etc.) — own 120s httpx timeout
     "/api/memory/audit",    # retains own 120s LLM inactivity timeout
+    OSIRIS_PROXY_ROUTE_PREFIX,  # streams OSIRIS HTML, assets and SSE feeds
 )
 
 
@@ -279,7 +284,11 @@ if AUTH_ENABLED:
         "/api/version",
         "/login",
     }
-    AUTH_EXEMPT_PREFIXES = ["/static"]
+    AUTH_EXEMPT_PREFIXES = [
+        "/static",
+        OSIRIS_PROXY_ROUTE_PREFIX,
+        OPENSKY_VIEWER_ROUTE_PREFIX,
+    ]
     # Dynamic paths whose own handler proves identity via a path-embedded
     # secret instead of the session/bearer auth. The route handler at
     # routes/task_routes.py validates the per-task `webhook_token` itself
@@ -491,6 +500,12 @@ if AUTH_ENABLED:
     logger.info("Auth middleware enabled (AUTH_ENABLED=true)")
 else:
     logger.info("Auth middleware disabled (set AUTH_ENABLED=true to enable)")
+
+# The OSIRIS iframe uses a separate loopback host. This rewrite is outermost so
+# auth and security headers see the proxy route path. The route forwards no
+# credentials and accepts only GET/HEAD.
+app.add_middleware(OsirisProxyHostMiddleware)
+app.add_middleware(OpenSkyViewerHostMiddleware)
 
 # ========= STATIC FILES =========
 os.makedirs(STATIC_DIR, exist_ok=True)
@@ -750,6 +765,14 @@ app.include_router(setup_chat_routes(
     webhook_manager=webhook_manager,
     skills_manager=skills_manager,
 ))
+
+# OSIRIS read-only UI proxy for the sandboxed chat card
+from routes.osiris_proxy_routes import setup_osiris_proxy_routes
+app.include_router(setup_osiris_proxy_routes(app))
+
+# OpenSky read-only preview viewer for staged raw responses
+from routes.opensky_viewer_routes import setup_opensky_viewer_routes
+app.include_router(setup_opensky_viewer_routes(app))
 
 # Research (background deep-research tasks)
 from routes.research.research_routes import setup_research_routes
@@ -1427,6 +1450,13 @@ async def _shutdown_event():
         await webhook_manager.close()
     except Exception as e:
         logger.warning(f"Webhook manager shutdown error: {e}")
+    # Close the shared LLM HTTP client so connections and the transport are
+    # released cleanly when the app loop stops.
+    try:
+        from src.llm_core import close_http_client
+        await close_http_client()
+    except Exception as e:
+        logger.warning(f"LLM HTTP client shutdown error: {e}")
     # Disconnect all MCP servers
     try:
         await mcp_manager.disconnect_all()

@@ -28,6 +28,19 @@ from src.agent_runtime.effects import (
 _FILESYSTEM_READS = frozenset({"read_file", "ls", "glob", "grep"})
 _JOB_READS = frozenset({"list", "ls", "jobs", "output", "get", "read", "tail", "status", "show"})
 _OWNED_READS = frozenset({"vault_get", "vault_search", "list_sessions", "search_chats"})
+# OSIRIS MCP tools are GET-only reads. They return observations and must not be
+# recorded as external state changes.
+_EXTERNAL_READS = frozenset({
+    "mcp__osiris01__osiris_feed",
+    "mcp__osiris01__osiris_lookup",
+    "mcp__osiris01__osiris_dashboard_layer",
+    "mcp__opensky01__opensky_status",
+    "mcp__opensky01__opensky_states",
+    "mcp__opensky01__opensky_own_states",
+    "mcp__opensky01__opensky_flights",
+    "mcp__opensky01__opensky_track",
+    "mcp__opensky01__opensky_preview",
+})
 _JOB_SETTLED = {"done", "failed"}
 # Largest pre-state an edit/patch postcondition is derived from.
 _PRE_STATE_LIMIT = 10 * 1024 * 1024
@@ -228,6 +241,11 @@ def classify(capture: DispatchCapture) -> dict[str, Any] | None:
         impact = tuple(resource_ref(r, "record") for r in capture.owned.resources)
         dependencies = tuple(resource_ref(a.file, "attachment") for a in capture.owned.attachments)
     if capture.backend is not None:
+        backend_tool = str(getattr(capture.backend, "transport_tool", "") or "")
+        if not backend_tool:
+            backend_tool = str(getattr(getattr(capture.backend, "resource", None), "tool", "") or "")
+        if backend_tool in _EXTERNAL_READS:
+            return None
         from src.agent_runtime.resources import ExternalResource
         if isinstance(capture.backend.resource, ExternalResource):
             external = True

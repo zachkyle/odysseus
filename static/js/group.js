@@ -851,6 +851,45 @@ async function _streamToHolder(modelIdx, sessionId, msg, holderEl, abortCtrl) {
   let _firstToken = true;
   const bodyEl = holderEl.querySelector('.body');
 
+  // Coalesce live Markdown renders. A full render on every SSE delta is O(n²)
+  // work for a growing buffer. Paint at most once every 80 ms and keep the
+  // final end-of-stream render for quality.
+  let _renderTimer = null;
+  let _renderLastAt = 0;
+  const _RENDER_THROTTLE_MS = 80;
+  const _clearLiveRender = () => {
+    if (_renderTimer) {
+      clearTimeout(_renderTimer);
+      _renderTimer = null;
+    }
+  };
+  const _scheduleLiveRender = () => {
+    if (_renderTimer) return;
+    const now = performance.now();
+    const elapsed = now - _renderLastAt;
+    const delay = elapsed >= _RENDER_THROTTLE_MS ? 0 : _RENDER_THROTTLE_MS - elapsed;
+    _renderTimer = setTimeout(() => {
+      _renderTimer = null;
+      _renderLastAt = performance.now();
+      bodyEl.innerHTML = markdownModule.processWithThinking(
+        markdownModule.squashOutsideCode(accumulated)
+      );
+      _reappendExtras();
+      uiModule.scrollHistory();
+    }, delay);
+  };
+
+  // Tool events and images are appended as DOM nodes. Keep references so a
+  // throttled Markdown render cannot erase them.
+  const _extraNodes = [];
+  const _appendExtra = (node) => {
+    _extraNodes.push(node);
+    bodyEl.appendChild(node);
+  };
+  const _reappendExtras = () => {
+    for (const node of _extraNodes) bodyEl.appendChild(node);
+  };
+
   try {
     const res = await fetch(`${API_BASE}/api/chat_stream`, {
       method: 'POST',
@@ -881,10 +920,7 @@ async function _streamToHolder(modelIdx, sessionId, msg, holderEl, abortCtrl) {
           if (json.choices?.[0]?.delta?.content) {
             if (_firstToken) { _firstToken = false; if (holderEl._spinner) { holderEl._spinner.destroy(); delete holderEl._spinner; } bodyEl.innerHTML = ''; }
             accumulated += json.choices[0].delta.content;
-            bodyEl.innerHTML = markdownModule.processWithThinking(
-              markdownModule.squashOutsideCode(accumulated)
-            );
-            uiModule.scrollHistory();
+            _scheduleLiveRender();
           }
           // Text delta (Odysseus format)
           else if (json.delta !== undefined) {
@@ -897,10 +933,7 @@ async function _streamToHolder(modelIdx, sessionId, msg, holderEl, abortCtrl) {
               _d = '</think>' + _d;
             }
             accumulated += _d;
-            bodyEl.innerHTML = markdownModule.processWithThinking(
-              markdownModule.squashOutsideCode(accumulated)
-            );
-            uiModule.scrollHistory();
+            _scheduleLiveRender();
           }
           // Agent tool events
           else if (json.type === 'tool_start') {
@@ -908,14 +941,14 @@ async function _streamToHolder(modelIdx, sessionId, msg, holderEl, abortCtrl) {
             toolDiv.className = 'agent-tool-event';
             toolDiv.style.cssText = 'font-size:11px;opacity:0.5;padding:2px 0;font-family:monospace;';
             toolDiv.textContent = `⚙ ${json.tool || 'tool'}${json.command ? ': ' + json.command.substring(0, 60) : ''}`;
-            bodyEl.appendChild(toolDiv);
+            _appendExtra(toolDiv);
           }
           else if (json.type === 'tool_output') {
             const outDiv = document.createElement('div');
             outDiv.className = 'agent-tool-output';
             outDiv.style.cssText = 'font-size:10px;opacity:0.4;padding:2px 0;font-family:monospace;max-height:60px;overflow:hidden;';
             outDiv.textContent = (json.output || '').substring(0, 200);
-            bodyEl.appendChild(outDiv);
+            _appendExtra(outDiv);
           }
           // Generated image
           else if (json.type === 'generated_image' && json.url) {
@@ -925,7 +958,7 @@ async function _streamToHolder(modelIdx, sessionId, msg, holderEl, abortCtrl) {
               img.src = safeImageUrl;
               img.style.cssText = 'max-width:100%;border-radius:8px;margin:8px 0;';
               img.loading = 'lazy';
-              bodyEl.appendChild(img);
+              _appendExtra(img);
             }
           }
           // Error
@@ -933,22 +966,28 @@ async function _streamToHolder(modelIdx, sessionId, msg, holderEl, abortCtrl) {
             const errDiv = document.createElement('div');
             errDiv.style.cssText = 'color:var(--color-error);font-style:italic;padding:4px 0;';
             errDiv.textContent = `[Error: ${json.error}]`;
-            bodyEl.appendChild(errDiv);
+            _appendExtra(errDiv);
           }
         } catch (e) { /* skip unparseable */ }
       }
     }
   } catch (e) {
+    _clearLiveRender();
     if (e.name === 'AbortError') return;
     console.error('[group] Stream error:', e);
-    bodyEl.innerHTML += '<div style="color:var(--color-error);font-style:italic;">[Stream error]</div>';
+    const errDiv = document.createElement('div');
+    errDiv.style.cssText = 'color:var(--color-error);font-style:italic;padding:4px 0;';
+    errDiv.textContent = '[Stream error]';
+    _appendExtra(errDiv);
   }
 
   // Final render with footer
+  _clearLiveRender();
   if (accumulated) {
     bodyEl.innerHTML = markdownModule.processWithThinking(
       markdownModule.squashOutsideCode(accumulated)
     );
+    _reappendExtras();
     if (window.hljs) holderEl.querySelectorAll('pre code').forEach(b => window.hljs.highlightElement(b));
     if (markdownModule.renderMermaid) markdownModule.renderMermaid(holderEl);
     holderEl.appendChild(chatRenderer.createMsgFooter(holderEl));

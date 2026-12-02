@@ -13,6 +13,9 @@ venv/
 # Environment
 .env
 .env.bak.*
+*.bak-*
+/backups/
+/data.before-restore-*/
 !.env.example
 # Local uv lockfile (optional, per-platform — see "Faster installs with uv" in README)
 requirements.lock

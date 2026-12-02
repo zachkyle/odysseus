@@ -20,7 +20,7 @@ def _resolve_redirect_base() -> str:
     """Origin the browser is sent back to after authorizing.
 
     Falls back to the port the app binds natively (APP_PORT, read the same way
-    by app.py and launcher.py) rather than a fixed 7000: the macOS launcher
+    by app.py and launcher.py) rather than a fixed port: the macOS launcher
     defaults to 7860, and a callback on the wrong port reaches nothing. The
     hostname stays `localhost` rather than internal_api_base()'s 127.0.0.1 —
     this URI is registered with the authorization server (via DCR, or by hand
@@ -30,7 +30,7 @@ def _resolve_redirect_base() -> str:
     return (
         os.environ.get("OAUTH_REDIRECT_BASE_URL")
         or os.environ.get("APP_PUBLIC_URL")
-        or f"http://localhost:{os.environ.get('APP_PORT', '7000')}"
+        or f"http://localhost:{os.environ.get('APP_PORT', '7011')}"
     ).rstrip("/")
 
 

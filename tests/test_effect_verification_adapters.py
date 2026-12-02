@@ -269,6 +269,25 @@ def test_remote_success_is_acknowledgement_not_state(store, monkeypatch):
     assert journal.effects.assessments()[0].verdict is fx.EffectVerdict.UNVERIFIED
 
 
+def test_read_only_osiris_mcp_is_not_an_external_effect(store, monkeypatch):
+    remote = ExternalResource("mcp", "endpoint", "osiris01", "osiris_feed", "inc-1")
+    bound = BoundBackendOperation(remote, "request", "alice", "thread",
+                                  "mcp__osiris01__osiris_feed", "{}")
+    journal = journal_for(store)
+    _action, captured = act(
+        journal,
+        monkeypatch,
+        adapters.DispatchCapture(backend=bound),
+        "mcp__osiris01__osiris_feed",
+        "{}",
+        result={"stdout": '{"fires": []}', "exit_code": 0},
+    )
+    assert captured.read_only
+    assert journal.effects.history().claims == ()
+    assert journal.effects.history().outcomes == ()
+    assert journal.effects.assessments() == ()
+
+
 def test_remote_failure_after_send_may_have_changed_state(store, monkeypatch):
     remote = ExternalResource("mcp", "endpoint", "server", "tool", "inc-1")
     bound = BoundBackendOperation(remote, "request", "alice", "thread", "mcp__server__tool", "{}")

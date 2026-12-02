@@ -824,10 +824,11 @@ async function _pick(m) {
     }
   });
 
-  search.addEventListener('input', () => {
+  const _onSearchInput = uiModule.debounce(() => {
     if (_pickerLoading) return;
     _populate(search.value);
-  });
+  }, 120);
+  search.addEventListener('input', _onSearchInput);
   search.addEventListener('click', (e) => e.stopPropagation());
   if (refreshBtn) {
     refreshBtn.addEventListener('click', async (e) => {

@@ -161,6 +161,10 @@ _ROUTING_PATTERNS: tuple[tuple[str, str, Pattern[str]], ...] = tuple(
         # Read-only OSINT lookups and feeds. These must win over generic web
         # search so a request such as "current sanctions search" reaches the
         # keyless OSIRIS adapter instead of a generic web tool.
+        # Explicit tool names are matched here too. Word boundaries do not
+        # match "osiris" inside "osiris_feed" because underscore is a word
+        # character, so those requests otherwise fell back to core tools.
+        ("osint", "explicit OSIRIS MCP tool request", r"\b(?:mcp__osiris01__)?osiris_(?:feed|lookup|dashboard_layer)\b.*"),
         ("osint", "explicit OSIRIS request", rf"\b{_OSIRIS_TERM}\b.*"),
         ("osint", "OSIRIS tool listing request", rf"\b(?:list|show|what|which)\b.{{0,80}}\b{_OSIRIS_TERM}\b.{{0,80}}\b(?:tools?|capabilities)\b"),
         ("osint", "OSINT lookup request", rf"{_PLEASE}{_OSINT_ACTION}\b.{{0,120}}\b{_OSINT_SUBJECT}\b"),

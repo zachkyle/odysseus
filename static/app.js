@@ -180,6 +180,8 @@ function initRailHoverLabels() {
     'rail-compare': 'Compare',
     'rail-cookbook': 'Cookbook',
     'rail-research': 'Research',
+    'rail-phone': 'Phone Sensors',
+    'rail-myyt': 'My YouTube',
     'rail-email': 'Email',
     'rail-gallery': 'Gallery',
     'rail-archive': 'Library',
@@ -1237,7 +1239,7 @@ function initializeEventListeners() {
       };
 
       // Dynamic modals (removed from DOM on close)
-      const dynamicModals = ['library-modal', 'archive-modal', 'doclib-modal', 'gallery-modal', 'tasks-modal', 'email-lib-modal'];
+      const dynamicModals = ['library-modal', 'archive-modal', 'doclib-modal', 'gallery-modal', 'tasks-modal', 'email-lib-modal', 'myyt-modal'];
       for (const id of dynamicModals) {
         const m = document.getElementById(id);
         if (id === 'gallery-modal') {
@@ -1285,7 +1287,7 @@ function initializeEventListeners() {
     'memory-modal': null,
     'theme-modal': null,
   };
-  const _dynamicModalIds = ['library-modal', 'archive-modal', 'doclib-modal', 'gallery-modal', 'tasks-modal'];
+  const _dynamicModalIds = ['library-modal', 'archive-modal', 'doclib-modal', 'gallery-modal', 'tasks-modal', 'myyt-modal'];
   function dismissModal(modal) {
     if (!modal || modal.classList.contains('hidden')) return;
     if (modal.id === 'gallery-modal') {
@@ -1575,6 +1577,70 @@ function initializeEventListeners() {
     });
   }
 
+  function openJarvisHud() {
+    const host = window.location.hostname;
+    const onJarvisHost = host.endsWith('.ts.net') || host === '100.64.149.32';
+    const url = onJarvisHost
+      ? '/jarvis'
+      : 'https://prototype-instance.tail44acb4.ts.net/jarvis';
+    window.open(url, '_blank', 'noopener');
+  }
+  const toolJarvisBtn = el('tool-jarvis-btn');
+  if (toolJarvisBtn) toolJarvisBtn.addEventListener('click', openJarvisHud);
+
+  function openJarvisPhone() {
+    const host = window.location.hostname;
+    const onJarvisHost = host.endsWith('.ts.net') || host === '100.64.149.32';
+    const url = onJarvisHost
+      ? '/jarvis#phone'
+      : 'https://prototype-instance.tail44acb4.ts.net/jarvis#phone';
+    window.open(url, '_blank', 'noopener');
+  }
+  const toolPhoneBtn = el('tool-phone-btn');
+  if (toolPhoneBtn) toolPhoneBtn.addEventListener('click', openJarvisPhone);
+
+  async function openMyYT() {
+    const Modals = await import('./js/modalManager.js');
+    if (Modals.isRegistered('myyt-modal') && Modals.isMinimized('myyt-modal')) {
+      Modals.restore('myyt-modal');
+      return;
+    }
+    if (document.getElementById('myyt-modal')) return;
+    const modal = document.createElement('div');
+    modal.className = 'modal';
+    modal.id = 'myyt-modal';
+    modal.innerHTML = `
+      <div class="modal-content">
+        <div class="modal-header">
+          <h4>My YouTube</h4>
+          <button class="modal-close" id="myyt-close" type="button">&times;</button>
+        </div>
+        <div class="modal-body">
+          <iframe id="myyt-frame" title="my-yt local YouTube frontend" src="https://prototype-instance.tail44acb4.ts.net:9000/" referrerpolicy="no-referrer" allow="autoplay; fullscreen; encrypted-media"></iframe>
+        </div>
+      </div>
+    `;
+    document.body.appendChild(modal);
+    Modals.register('myyt-modal', {
+      railBtnId: 'rail-myyt',
+      sidebarBtnId: 'tool-myyt-btn',
+      label: 'My YouTube',
+      icon: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="3"/><path d="M10 9l5 3-5 3z"/></svg>',
+      restoreFn: () => {},
+      closeFn: () => { modal.remove(); },
+    });
+    Modals.injectMinimizeButton(modal, 'myyt-modal');
+    document.getElementById('myyt-close').addEventListener('click', () => Modals.close('myyt-modal'));
+  }
+
+  const toolMyytBtn = el('tool-myyt-btn');
+  if (toolMyytBtn) {
+    toolMyytBtn.addEventListener('click', async () => {
+      const Modals = await import('./js/modalManager.js');
+      if (!Modals.toggle('myyt-modal')) await openMyYT();
+    });
+  }
+
   // Calendar tool button
   const toolCalendarBtn = el('tool-calendar-btn');
   if (toolCalendarBtn) {
@@ -1735,6 +1801,7 @@ function initializeEventListeners() {
     '/memory':   () => document.getElementById('tool-memory-btn')?.click(),
     '/skills':   () => document.getElementById('tool-skills-btn')?.click(),
     '/gallery':  () => document.getElementById('tool-gallery-btn')?.click(),
+    '/myyt':     () => document.getElementById('tool-myyt-btn')?.click(),
     '/tasks':    () => document.getElementById('tool-tasks-btn')?.click(),
     '/library':  () => sessionModule && sessionModule.openLibrary && sessionModule.openLibrary(),
   };
@@ -4315,6 +4382,9 @@ function startOdysseusApp() {
 
   // Rail tool buttons — delegate to sidebar tool buttons
   const _railToolMap = {
+    'rail-jarvis':   'tool-jarvis-btn',
+    'rail-phone':    'tool-phone-btn',
+    'rail-myyt':     'tool-myyt-btn',
     'rail-calendar':  'tool-calendar-btn',
     'rail-compare':   'tool-compare-btn',
     'rail-cookbook':   'tool-cookbook-btn',
@@ -4497,6 +4567,7 @@ function startOdysseusApp() {
       sendBtn.innerHTML = _stopIcon;
       sendBtn.title = 'Stop generation';
     }
+    sendBtn.setAttribute('aria-label', sendBtn.title);
     return true;
   }
 
@@ -4588,6 +4659,7 @@ function startOdysseusApp() {
       }
     }
     sendBtn.dataset.mode = newMode;
+    sendBtn.setAttribute('aria-label', sendBtn.title || 'Send message');
   }
 
   if (sendBtn) {
@@ -4634,15 +4706,17 @@ function startOdysseusApp() {
 
       // If input is empty and STT is enabled, start recording
       if (!hasText && !hasFiles && _isSttEnabled()) {
-        sendBtn.innerHTML = _stopIcon;
-        sendBtn.title = 'Stop recording';
-        sendBtn.dataset.mode = 'recording';
-        sendBtn.classList.add('recording');
-        voiceRecorderModule.startRecording(
+        const started = voiceRecorderModule.toggleRecording(
           (audioFile) => fileHandlerModule.addFiles([audioFile]),
           uiModule.showToast,
           uiModule.showError
         );
+        if (!started) return;
+        sendBtn.innerHTML = _stopIcon;
+        sendBtn.title = 'Stop recording';
+        sendBtn.setAttribute('aria-label', 'Stop recording');
+        sendBtn.dataset.mode = 'recording';
+        sendBtn.classList.add('recording');
         return;
       }
 

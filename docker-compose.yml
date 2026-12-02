@@ -40,6 +40,10 @@ services:
       # Lets the container reach local services on the Docker host, including
       # Ollama at http://host.docker.internal:11434.
       - "host.docker.internal:host-gateway"
+      # OpenSky bridge on the Windows Tailscale host. Oracle cannot reach
+      # OpenSky directly, so HTTPS on 8443 is forwarded through that host.
+      - "opensky-network.org:100.114.188.93"
+      - "auth.opensky-network.org:100.114.188.93"
     environment:
       # Persistent Python libraries for imported document/utility skills
       # (python-docx, openpyxl, python-pptx, reportlab, pymupdf, pandas, ...).
@@ -49,6 +53,10 @@ services:
       - LLM_HOSTS=${LLM_HOSTS:-}
       - OPENAI_API_KEY=${OPENAI_API_KEY:-}
       - OLLAMA_BASE_URL=${OLLAMA_BASE_URL:-}
+      - OPENSKY_CLIENT_ID=${OPENSKY_CLIENT_ID:-}
+      - OPENSKY_CLIENT_SECRET=${OPENSKY_CLIENT_SECRET:-}
+      - OPENSKY_API_BASE=${OPENSKY_API_BASE:-https://opensky-network.org:8443/api}
+      - OPENSKY_TOKEN_URL=${OPENSKY_TOKEN_URL:-https://auth.opensky-network.org:8443/auth/realms/opensky-network/protocol/openid-connect/token}
       - RESEARCH_LLM_ENDPOINT=${RESEARCH_LLM_ENDPOINT:-}
       - HF_TOKEN=${HF_TOKEN:-}
       - HUGGING_FACE_HUB_TOKEN=${HUGGING_FACE_HUB_TOKEN:-}

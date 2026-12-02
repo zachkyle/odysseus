@@ -526,23 +526,35 @@ async def test_model_send_routes_hydrate_before_context_build(monkeypatch, path)
                 _json_request(path, {}),
                 ChatRequest(message="hello", session="session-1"),
             )
-        else:
-            await endpoint(
-                _json_request(
-                    path,
-                    {"message": "hello", "session": "session-1"},
-                )
+            return
+        response = await endpoint(
+            _json_request(
+                path,
+                {"message": "hello", "session": "session-1"},
             )
+        )
+        chunks = [chunk async for chunk in response.body_iterator]
+        # The stream route flushes headers before context preparation. A
+        # preparation failure is reported on the SSE channel, not raised out
+        # of the route call.
+        assert chunks[0] == ": connected\n\n"
+        assert any('"status": 500' in chunk for chunk in chunks)
 
     try:
-        with pytest.raises(_ContextBuildReached):
+        if path == "/api/chat":
+            with pytest.raises(_ContextBuildReached):
+                await send()
+        else:
             await send()
         first_loads = manager.full_loads
 
         # Second send on the now-warm session: the transcript is complete, so
         # it must be served from RAM even though sessions.message_count is
         # still drifted high in the DB.
-        with pytest.raises(_ContextBuildReached):
+        if path == "/api/chat":
+            with pytest.raises(_ContextBuildReached):
+                await send()
+        else:
             await send()
     finally:
         engine.dispose()

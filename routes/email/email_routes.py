@@ -42,6 +42,7 @@ from email.mime.multipart import MIMEMultipart
 from starlette.concurrency import run_in_threadpool
 from fastapi import APIRouter, Query, UploadFile, File, BackgroundTasks, HTTPException, Depends, Request
 from fastapi.responses import FileResponse, StreamingResponse
+from routes.sse_headers import sse_headers
 from src.constants import DATA_DIR
 from src.path_confinement import confine
 
@@ -6714,7 +6715,7 @@ def setup_email_routes():
                 finally:
                     task.cancel()
                     await asyncio.gather(task, return_exceptions=True)
-            return StreamingResponse(events(), media_type='text/event-stream', headers={'Cache-Control': 'no-cache', 'X-Accel-Buffering': 'no'})
+            return StreamingResponse(events(), media_type='text/event-stream', headers=sse_headers({'Cache-Control': 'no-cache'}))
         try:
             from src.endpoint_resolver import resolve_endpoint
 
@@ -7645,7 +7646,7 @@ def setup_email_routes():
             raise HTTPException(400, "GOOGLE_OAUTH_CLIENT_ID not set — add it to .env")
         redirect_uri = (
             os.environ.get("GOOGLE_OAUTH_REDIRECT_URI")
-            or f"{request.url.scheme}://{request.headers.get('host', 'localhost:7000')}/api/email/oauth/google/callback"
+            or f"{request.url.scheme}://{request.headers.get('host', 'localhost:' + os.environ.get('APP_PORT', '7011'))}/api/email/oauth/google/callback"
         )
         state = make_oauth_state(account_id, owner)
         params = urllib.parse.urlencode({
@@ -7682,7 +7683,7 @@ def setup_email_routes():
         client_secret = os.environ.get("GOOGLE_OAUTH_CLIENT_SECRET", "")
         redirect_uri = (
             os.environ.get("GOOGLE_OAUTH_REDIRECT_URI")
-            or f"{request.url.scheme}://{request.headers.get('host', 'localhost:7000')}/api/email/oauth/google/callback"
+            or f"{request.url.scheme}://{request.headers.get('host', 'localhost:' + os.environ.get('APP_PORT', '7011'))}/api/email/oauth/google/callback"
         )
         import httpx as _httpx
         try:

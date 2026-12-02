@@ -3190,8 +3190,182 @@ def _has_successful_tool_evidence(tool_events: list[dict[str, Any]], tool_name: 
     return False
 
 
+_OSIRIS_ROW_KEYS = ("fires", "features", "results", "items", "data", "rows")
+
+
+def _osiris_embedded_result_text(text: str) -> str | None:
+    """Return the decoded ``result`` string from a tool envelope, if present."""
+    key = '"result"'
+    key_index = text.find(key)
+    if key_index < 0:
+        return None
+    colon = text.find(":", key_index + len(key))
+    quote = text.find('"', colon + 1) if colon >= 0 else -1
+    if quote < 0:
+        return None
+    marker = text.find("... (truncated", quote + 1)
+    if marker >= 0:
+        raw = text[quote + 1:marker]
+    else:
+        escaped = False
+        end = len(text)
+        for index in range(quote + 1, len(text)):
+            char = text[index]
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == '"':
+                end = index
+                break
+        raw = text[quote + 1:end]
+    return (
+        raw.replace('\\"', '"')
+        .replace("\\n", " ")
+        .replace("\\t", " ")
+        .replace("\\\\", "\\")
+    )
+
+
+def _osiris_complete_fire_rows(text: str) -> list[dict[str, Any]]:
+    """Recover complete objects from a fire array that may end mid-stream."""
+    match = re.search(r'"fires"\s*:\s*\[', text)
+    if not match:
+        return []
+    rows: list[dict[str, Any]] = []
+    depth = 0
+    start = -1
+    in_string = False
+    escaped = False
+    for index in range(match.end(), len(text)):
+        char = text[index]
+        if in_string:
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == '"':
+                in_string = False
+            continue
+        if char == '"':
+            in_string = True
+        elif char == "{":
+            if depth == 0:
+                start = index
+            depth += 1
+        elif char == "}" and depth > 0:
+            depth -= 1
+            if depth == 0 and start >= 0:
+                try:
+                    item = json.loads(text[start:index + 1])
+                except (TypeError, ValueError):
+                    item = None
+                if isinstance(item, dict):
+                    rows.append(item)
+                start = -1
+        elif char == "]" and depth == 0:
+            break
+    return rows
+
+
+def _osiris_result_count(result: Any, text: str) -> tuple[int | None, str]:
+    """Count rows from a parsed result or from salvaged truncated JSON."""
+    if isinstance(result, list):
+        return len(result), "rows"
+    if isinstance(result, dict):
+        for key in _OSIRIS_ROW_KEYS:
+            rows = result.get(key)
+            if isinstance(rows, list):
+                return len(rows), key
+        data = result.get("data")
+        if isinstance(data, dict):
+            for key in _OSIRIS_ROW_KEYS:
+                rows = data.get(key)
+                if isinstance(rows, list):
+                    return len(rows), key
+    rows = _osiris_complete_fire_rows(text)
+    if rows:
+        return len(rows), "fires"
+    count = text.count('"lat":')
+    if count:
+        return count, "fires"
+    return None, "rows"
+
+
+def _osiris_preemptive_summary(output: str, result: Any = None) -> str:
+    """Short text summary for a deterministic OSIRIS read result."""
+    text = str(output or "").strip()
+    if isinstance(result, dict) and result.get("exit_code") not in (None, 0) and not result.get("stdout"):
+        reason = str(result.get("stderr") or result.get("error") or "unknown error").strip()
+        return f"OSIRIS request failed: {reason[:300]}."
+
+    embedded = None
+    envelope = None
+    try:
+        envelope = json.loads(text)
+    except (TypeError, ValueError):
+        embedded = _osiris_embedded_result_text(text)
+    if isinstance(envelope, dict):
+        if not envelope.get("ok"):
+            reason = envelope.get("error") or "unknown error"
+            return f"OSIRIS request failed: {reason}."
+        embedded = envelope.get("result")
+        truncated = bool(envelope.get("truncated"))
+    else:
+        truncated = '"truncated": true' in text or "... (truncated," in text or "...[TRUNCATED]" in text
+
+    parsed = embedded
+    if isinstance(parsed, str):
+        try:
+            parsed = json.loads(parsed)
+        except (TypeError, ValueError):
+            parsed = None
+    result_text = embedded if isinstance(embedded, str) else ""
+    upstream_count, label = _osiris_result_count(parsed, result_text)
+
+    display_text = _truncate(text)
+    display_embedded = None
+    try:
+        display_envelope = json.loads(display_text)
+    except (TypeError, ValueError):
+        display_envelope = None
+    if isinstance(display_envelope, dict):
+        display_embedded = display_envelope.get("result")
+    else:
+        display_embedded = _osiris_embedded_result_text(display_text)
+    display_parsed = display_embedded
+    if isinstance(display_parsed, str):
+        try:
+            display_parsed = json.loads(display_parsed)
+        except (TypeError, ValueError):
+            display_parsed = None
+    display_result_text = display_embedded if isinstance(display_embedded, str) else ""
+    display_count, _ = _osiris_result_count(display_parsed, display_result_text)
+
+    parts = []
+    if isinstance(envelope, dict) and envelope.get("region_requested"):
+        parts.append(f"Requested region: {envelope.get('region_requested')}.")
+    if isinstance(envelope, dict) and envelope.get("matched_total") is not None:
+        parts.append(f"Rows inside the requested box: {envelope.get('matched_total')}.")
+    if upstream_count is not None and display_count is not None and upstream_count != display_count:
+        parts.append(f"OSIRIS returned {upstream_count} {label}.")
+        parts.append(f"The viewer recovered {display_count} complete rows from the truncated result.")
+    elif upstream_count is not None:
+        parts.append(f"OSIRIS returned {upstream_count} {label}.")
+    elif display_count is not None:
+        parts.append(f"OSIRIS returned {display_count} {label}.")
+    else:
+        parts.append("OSIRIS returned data.")
+    parts.append("The viewer shows up to 200 markers and 50 rows.")
+    if truncated:
+        parts.append("The upstream result was truncated.")
+    return " ".join(parts)
+
+
 def _summary_for_preemptive_admin_session_tool(tool_name: str, content: str, result: Any, output: str) -> str:
     """Human-facing compact summary for deterministic admin/session preflight tools."""
+    if tool_name in _OSIRIS_PREEMPTIVE_TOOLS:
+        return _osiris_preemptive_summary(output, result)
     if isinstance(result, dict) and result.get("error"):
         return str(result.get("error") or "The requested tool action failed.").strip()
     if tool_name == "create_session" and isinstance(result, dict):
@@ -3458,6 +3632,112 @@ def _parse_explicit_email_search_tool(text: str) -> Optional[tuple[str, str]]:
     if re.search(r"\bPrimary Inbox\b", str(text or ""), re.IGNORECASE):
         args["account"] = "Primary Inbox"
     return "mcp__email__search_emails", json.dumps(args)
+
+
+_OSIRIS_PREEMPTIVE_TOOLS = frozenset({
+    "mcp__osiris01__osiris_feed",
+    "mcp__osiris01__osiris_lookup",
+    "mcp__osiris01__osiris_dashboard_layer",
+})
+
+
+def _parse_explicit_osiris_tool_call(text: str) -> Optional[tuple[str, str]]:
+    """Parse an explicit OSIRIS MCP tool name with a JSON argument object.
+
+    A read-only tool call is only recognized when the user names the full MCP
+    tool and supplies a JSON object. Natural-language requests still go through
+    the agent loop.
+    """
+    value = str(text or "").strip()
+    if not value:
+        return None
+    names = _OSIRIS_PREEMPTIVE_TOOLS.intersection(
+        re.findall(r"mcp__osiris01__osiris_[a-z_]+", value)
+    )
+    if len(names) != 1:
+        return None
+    tool = next(iter(names))
+    match = re.search(re.escape(tool), value)
+    if not match:
+        return None
+    before = value[:match.start()]
+    if before.strip() and not re.search(
+        r"\b(?:call|run|use|invoke|execute|fetch|get|retrieve|pull)\b\s*$",
+        before,
+        re.IGNORECASE,
+    ):
+        return None
+    start = value.find("{", match.end())
+    if start < 0:
+        return None
+    depth = 0
+    in_string = False
+    escaped = False
+    for index in range(start, len(value)):
+        char = value[index]
+        if in_string:
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == '"':
+                in_string = False
+            continue
+        if char == '"':
+            in_string = True
+        elif char == "{":
+            depth += 1
+        elif char == "}":
+            depth -= 1
+            if depth == 0:
+                raw = value[start:index + 1]
+                try:
+                    args = json.loads(raw)
+                except (TypeError, ValueError):
+                    return None
+                if not isinstance(args, dict) or not args:
+                    return None
+                return tool, json.dumps(args, separators=(",", ":"))
+    return None
+
+
+def _parse_natural_osiris_feed_request(text: str) -> Optional[tuple[str, str]]:
+    """Parse a scoped natural-language OSIRIS fire-feed request.
+
+    The request must name OSIRIS and ask for fires or wildfires. This keeps the
+    deterministic path narrow: it never runs for unrelated model requests.
+    """
+    value = str(text or "").strip()
+    if not value:
+        return None
+    if not re.search(r"\bosiris\b", value, re.IGNORECASE):
+        return None
+    if not re.search(r"\b(?:wildfires?|fires?|fire\s+activity|active\s+fires)\b", value, re.IGNORECASE):
+        return None
+    if re.search(r"\b(?:email|send|write|save|delete|post|publish|create|update|reply)\b", value, re.IGNORECASE):
+        return None
+    args: dict[str, Any] = {"kind": "fires", "days": 7}
+    region_match = re.search(
+        r"\b(?:in|for|near|around|across|on)\s+"
+        r"([A-Za-z][A-Za-z .'-]{1,40}?)"
+        r"(?=\s*(?:[.,;:!?]|$|\b(?:during|over|last|past|show|and|with|using|though|through)\b))",
+        value,
+        re.IGNORECASE,
+    )
+    if region_match:
+        region = re.sub(r"\s+", " ", region_match.group(1)).strip(" .'-")[:60]
+        if re.search(r"\bcalifornia\b", region, re.IGNORECASE):
+            region = "California"
+        if region:
+            args["region"] = region
+    # "california wild fires through osiris" has no usable preposition boundary.
+    # California is the only fire region the feed can bound, so name it directly.
+    if "region" not in args and re.search(r"\bcalifornia\b", value, re.IGNORECASE):
+        args["region"] = "California"
+    days_match = re.search(r"\b(?:last|past|previous)\s+(\d{1,2})\s+days?\b", value, re.IGNORECASE)
+    if days_match:
+        args["days"] = min(max(int(days_match.group(1)), 1), 30)
+    return "mcp__osiris01__osiris_feed", json.dumps(args, separators=(",", ":"))
 
 
 def _parse_qwen_explicit_spam_scan_request(text: str) -> Optional[dict[str, Any]]:
@@ -21127,6 +21407,7 @@ async def stream_agent_loop(
     uploaded_files: Optional[List[Dict]] = None,
     workload: str = "foreground",
     external_untrusted_context_seen: bool = False,
+    public_research_allowed: bool = False,
     delegated_credential: bool = False,
     exact_approval: Optional[ExactToolApproval] = None,
     client_runtime_context: Optional[Dict[str, Any]] = None,
@@ -21179,6 +21460,7 @@ async def stream_agent_loop(
             active_email=active_email,
             history_session=history_session,
             external_untrusted_context_seen=external_untrusted_context_seen,
+            public_research_allowed=public_research_allowed,
             delegated_credential=delegated_credential,
             workspace=workspace,
             client_runtime_context=client_runtime_context,
@@ -21278,6 +21560,7 @@ async def stream_agent_loop(
         approval_gate_bypassed=bool(
             exact_approval and exact_approval.allow_remaining_actions
         ),
+        public_research_allowed=bool(public_research_allowed),
         delegated_credential=bool(delegated_credential),
     )
     _has_tui_host_bridge = _tui_host_bridge_is_usable(client_runtime_context)
@@ -26630,6 +26913,8 @@ async def stream_agent_loop(
             # sequence. Other multi-tool requests need the agent's full route.
             and (
                 len(_caller_relevant_tools or ()) <= 1
+                or _parse_explicit_osiris_tool_call(_last_user)
+                or _parse_natural_osiris_feed_request(_last_user)
                 or (
                     _caller_relevant_tools == {
                         "mcp__email__search_emails", "mcp__email__bulk_email",
@@ -26669,6 +26954,8 @@ async def stream_agent_loop(
                     else None
                 )
                 or _parse_explicit_email_search_tool(_last_user)
+                or _parse_explicit_osiris_tool_call(_last_user)
+                or _parse_natural_osiris_feed_request(_last_user)
                 or _parse_qwen_explicit_create_request(_last_user)
                 or _parse_qwen_explicit_chat_transcript_search(_last_user)
                 or _parse_qwen_explicit_session_find(_last_user)
@@ -26681,6 +26968,9 @@ async def stream_agent_loop(
                     "list_sessions",
                     "search_chats",
                     "manage_session",
+                    "mcp__osiris01__osiris_feed",
+                    "mcp__osiris01__osiris_lookup",
+                    "mcp__osiris01__osiris_dashboard_layer",
                     "send_to_session",
                     "manage_research",
                     "create_document",
@@ -26759,6 +27049,20 @@ async def stream_agent_loop(
                         or _preemptive_result.get("response")
                         or _preemptive_result.get("error")
                         or ""
+                    )
+                if _preemptive_tool in _OSIRIS_PREEMPTIVE_TOOLS:
+                    _preemptive_output = str(
+                        (
+                            _preemptive_result.get("stdout")
+                            if isinstance(_preemptive_result, dict)
+                            else None
+                        )
+                        or (
+                            _preemptive_result.get("stderr")
+                            if isinstance(_preemptive_result, dict)
+                            else None
+                        )
+                        or _preemptive_output
                     )
                 _preemptive_tool_output = {
                     "type": "tool_output",
@@ -26953,6 +27257,9 @@ async def stream_agent_loop(
                 round_models.append(_round_actual_model)
                 round_endpoint_ids.append(_round_actual_endpoint_id)
                 round_endpoint_labels.append(_round_actual_endpoint_label)
+                if _preemptive_tool in _OSIRIS_PREEMPTIVE_TOOLS and full_response.strip():
+                    yield f"data: {json.dumps({'type': 'final_response', 'content': full_response})}\n\n"
+                    _preemptive_calendar_final_emitted = True
                 _finalize_round_usage()
                 logger.info("[agent] completed preemptive explicit %s", _preemptive_tool)
                 break

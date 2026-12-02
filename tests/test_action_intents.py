@@ -163,6 +163,19 @@ def test_osint_requests_promote_to_osiris_agent():
         assert intent.category == "osint"
 
 
+def test_explicit_osiris_tool_names_route_to_osiris_agent():
+    prompts = [
+        "Call mcp__osiris01__osiris_feed now with kind fires",
+        "Use osiris_feed to get California fires",
+        "Run mcp__osiris01__osiris_dashboard_layer for fires",
+        "Call osiris_lookup for example.com",
+    ]
+    for prompt in prompts:
+        intent = classify_tool_intent(prompt)
+        assert intent.needs_tools, prompt
+        assert intent.category == "osint", prompt
+
+
 def test_osint_explanations_stay_plain_chat():
     assert not message_needs_tools("tell me how OSIRIS works")
     assert not message_needs_tools("how do I use OSIRIS tools?")

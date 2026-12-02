@@ -22,6 +22,10 @@ from src.embedding_lanes import (
     dedupe_results,
     migrate_legacy_collection,
 )
+from src.public_research_policy import (
+    OPENSKY_MCP_TOOL_NAMES,
+    OSIRIS_MCP_TOOL_NAMES,
+)
 
 try:
     import numpy as np
@@ -34,11 +38,8 @@ logger = logging.getLogger(__name__)
 # Keep this to the small set of tools that agents should be able to reach on
 # any turn. Specialist tools (documents, email, cookbook/model serving,
 # settings, etc.) are still injected by retrieval or keyword intent.
-OSIRIS_TOOL_NAMES = frozenset({
-    "mcp__osiris01__osiris_lookup",
-    "mcp__osiris01__osiris_feed",
-    "mcp__osiris01__osiris_dashboard_layer",
-})
+OSIRIS_TOOL_NAMES = OSIRIS_MCP_TOOL_NAMES
+OPENSKY_TOOL_NAMES = OPENSKY_MCP_TOOL_NAMES
 
 ALWAYS_AVAILABLE = frozenset({
     # Core execution, inspection, and external lookup capabilities. These are
@@ -523,6 +524,16 @@ class ToolIndex:
             "rain layer", "wind controls", "rain controls", "fires layer",
         }):
             OSIRIS_TOOL_NAMES,
+        # OpenSky read-only flight intent. Explicit aviation terms must survive
+        # a retrieval miss because the adapter is the only tool with credentials.
+        frozenset({
+            "opensky", "open sky", "ads-b", "adsb", "state vectors",
+            "flight tracker", "track aircraft", "track flight", "aircraft over",
+            "flights over", "live flights", "own receivers", "receiver serials",
+            "arrivals by airport", "departures by airport", "flight track",
+            "icao24", "transponder",
+        }):
+            OPENSKY_TOOL_NAMES,
         frozenset({"research", "reserach", "reasearch", "look into", "investigate",
                    "deep dive", "deep research", "find out about", "study up on",
                    "report on", "do research", "look up everything"}):

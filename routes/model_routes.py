@@ -2,6 +2,7 @@
 """Routes for model and provider management."""
 import os
 import re
+import random as _random
 import uuid
 import json
 import hashlib
@@ -17,6 +18,8 @@ from urllib.parse import urlparse, urlunparse
 from fastapi import APIRouter, HTTPException, Form, Query, Body, Request, Response
 from pydantic import BaseModel
 from fastapi.responses import StreamingResponse
+from routes.sse_headers import sse_headers
+from src.retry_backoff import jittered_delay
 from core.database import SessionLocal, ModelEndpoint, Session as DbSession
 
 _featherless_search_cache: Dict[tuple, tuple[float, Dict[str, Any]]] = {}
@@ -1523,12 +1526,12 @@ def setup_model_routes(model_discovery):
         except Exception:
             return 0.0
 
-    def _failure_delay(fails: int, *, empty_local: bool = False) -> float:
+    def _failure_delay(fails: int, *, empty_local: bool = False, jitter: float = 0.5) -> float:
         if fails <= 0:
             return 0.0
-        if empty_local:
-            return min(5.0 * (2 ** max(0, fails - 1)), 30.0)
-        return min(_REFRESH_FAILURE_BASE * (2 ** max(0, fails - 1)), _REFRESH_FAILURE_MAX)
+        base = 5.0 if empty_local else _REFRESH_FAILURE_BASE
+        cap = 30.0 if empty_local else _REFRESH_FAILURE_MAX
+        return jittered_delay(fails, base, cap=cap, rng=lambda: jitter)
 
     def _should_refresh_endpoint(ep: Any, now: float, force: bool = False) -> tuple[bool, Dict[str, Any]]:
         base = _normalize_base(getattr(ep, "base_url", "") or "")
@@ -1565,7 +1568,12 @@ def setup_model_routes(model_discovery):
                 and category == "local"
                 and str(getattr(ep, "id", "") or "").startswith("local-")
             )
-            if now - last_failure < _failure_delay(fails, empty_local=empty_local):
+            delay = _failure_delay(
+                fails,
+                empty_local=empty_local,
+                jitter=float(state.get("failure_jitter", 0.5) or 0.5),
+            )
+            if now - last_failure < delay:
                 return False, info
         if cached and not force:
             interval = _endpoint_refresh_interval(ep, category)
@@ -1640,6 +1648,9 @@ def setup_model_routes(model_discovery):
                                 else:
                                     st["last_failure"] = _time.time()
                                     st["fail_count"] = int(st.get("fail_count") or 0) + 1
+                                    # Keep one jitter sample per cooldown so the
+                                    # delay does not change on every status check.
+                                    st["failure_jitter"] = _random.random()
                                 st["inflight"] = False
                         db.commit()
                 finally:
@@ -2003,7 +2014,7 @@ def setup_model_routes(model_discovery):
         if not ep_data:
             def _empty():
                 yield f"data: {json.dumps({'type': 'probe_done', 'total': 0, 'ok': 0})}\n\n"
-            return StreamingResponse(_empty(), media_type="text/event-stream")
+            return StreamingResponse(_empty(), media_type="text/event-stream", headers=sse_headers())
 
         def _stream():
             total = 0
@@ -2041,7 +2052,7 @@ def setup_model_routes(model_discovery):
 
             yield f"data: {json.dumps({'type': 'probe_done', 'total': total, 'ok': ok_count})}\n\n"
 
-        return StreamingResponse(_stream(), media_type="text/event-stream")
+        return StreamingResponse(_stream(), media_type="text/event-stream", headers=sse_headers())
 
     # /api/providers runs a full host port-scan (discover_models) which can take
     # seconds when a configured LLM host is unreachable. It's fetched on every
@@ -2492,7 +2503,7 @@ def setup_model_routes(model_discovery):
 
             yield f"data: {json.dumps({'type': 'probe_done', 'total': len(all_models), 'ok': ok_count, 'hidden': len(failed)})}\n\n"
 
-        return StreamingResponse(_stream(), media_type="text/event-stream")
+        return StreamingResponse(_stream(), media_type="text/event-stream", headers=sse_headers())
 
     @router.get("/model-endpoints/{ep_id}/models")
     def list_endpoint_models(

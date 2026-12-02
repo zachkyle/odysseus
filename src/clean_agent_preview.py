@@ -51,6 +51,10 @@ from src.model_profiles import (
     is_odysseus_merged_tools_model,
     uses_odysseus_progressive_thinking,
 )
+from src.llm_core import (
+    _first_token_timeout,
+    _iter_stream_lines_with_first_event_watchdog,
+)
 
 ENDPOINT_ID = 'cleanv3'
 MODE = COMPACT_PREVIEW_MODE
@@ -5201,13 +5205,39 @@ async def preview_model_response(client, endpoint_url, headers, request, recover
             await asyncio.sleep(0.1)
 
 
-async def preview_lines_until_finish(response, finish_event=None):
+def _preview_first_event_predicate(line: str) -> bool:
+    """Treat an OpenAI-shaped chunk as meaningful; ignore pings and [DONE]."""
+    if not line or not line.startswith('data:'):
+        return False
+    raw = line[5:].strip()
+    if not raw or raw == '[DONE]' or not raw.startswith('{'):
+        return False
+    try:
+        frame = json.loads(raw)
+    except (json.JSONDecodeError, TypeError, ValueError):
+        return False
+    if not isinstance(frame, dict):
+        return False
+    return any(frame.get(key) for key in ('error', 'choices', 'usage', 'id'))
+
+
+async def preview_lines_until_finish(
+    response, finish_event=None, first_event_budget=0.0,
+    first_event_predicate=None,
+):
     """Stop reading a later editor model pass as soon as Finish is requested."""
+    if first_event_budget > 0:
+        lines = _iter_stream_lines_with_first_event_watchdog(
+            response, first_event_budget,
+            first_event_predicate or _preview_first_event_predicate,
+        )
+    else:
+        lines = response.aiter_lines()
     if finish_event is None:
-        async for line in response.aiter_lines():
+        async for line in lines:
             yield line
         return
-    iterator = response.aiter_lines().__aiter__()
+    iterator = lines.__aiter__()
     finish_task = asyncio.create_task(finish_event.wait())
     try:
         while True:
@@ -5235,6 +5265,7 @@ from src.agent_runtime.authority import MISSING_AUTHORITY, with_request_authorit
 async def stream_preview(*, endpoint_url, model, messages, headers, turn_contract,
                          session_id, owner, disabled_tools, tool_policy,
                          history_session=None, external_untrusted_context_seen=False,
+                         public_research_allowed=False,
                          delegated_credential=False,
                          active_document=None, active_email=None, workspace=None,
                          client_runtime_context=None, max_tokens=768, max_rounds=8,
@@ -5472,6 +5503,7 @@ async def stream_preview(*, endpoint_url, model, messages, headers, turn_contrac
     initial_length = len(history)
     security = ToolRunSecurityContext(
         external_untrusted_context_seen=bool(external_untrusted_context_seen),
+        public_research_allowed=bool(public_research_allowed),
         delegated_credential=bool(delegated_credential),
         unattended_tools=(
             NATIVE_WORKSPACE_TOOLS if native_workspace_enabled else frozenset()
@@ -6100,7 +6132,11 @@ async def stream_preview(*, endpoint_url, model, messages, headers, turn_contrac
                         agent_runs.get_finish_event(session_id)
                         if active_editor_target and successful_write else None
                     )
-                    async for line in preview_lines_until_finish(response, finish_event):
+                    _preview_first_budget = _first_token_timeout(endpoint_url, 300)
+                    async for line in preview_lines_until_finish(
+                        response, finish_event,
+                        first_event_budget=_preview_first_budget,
+                    ):
                         if active_editor_target and successful_write and agent_runs.should_finish(session_id):
                             finish_during_stream = True
                             break

@@ -1,7 +1,7 @@
 # Optional dependencies — install only if you use the corresponding feature.
 # Local OCR for screenshots, scans, labels, and coordinate-grounded text extraction.
 rapidocr==3.9.2
-onnxruntime>=1.20,<2
+onnxruntime==1.32.0
 # The app handles their absence gracefully (clear error message on first use).
 #
 # Note: chromadb-client + fastembed moved to requirements.txt — RAG, semantic
@@ -13,7 +13,7 @@ onnxruntime>=1.20,<2
 # without sending audio to an external endpoint.
 # Optional extra: install `torch` too if you have a CUDA GPU and want
 # GPU-accelerated transcription — it's auto-detected, CPU is used otherwise.
-faster-whisper
+faster-whisper==1.2.1
 # PyAV 19 removed metadata_errors, which faster-whisper 1.2.1 still passes.
 av==18.1.0
 

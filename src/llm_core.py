@@ -16,6 +16,7 @@ from fastapi import HTTPException
 from typing import Optional, Dict, List, Tuple
 from src.model_context import get_context_length, DEFAULT_CONTEXT, is_local_endpoint
 from src.model_profiles import is_odysseus_merged_tools_model
+from src.retry_backoff import jittered_delay
 from urllib.parse import urlparse
 
 logger = logging.getLogger(__name__)
@@ -201,6 +202,11 @@ class _FallbackIneligibleHTTPException(HTTPException):
     fallback_eligible = False
 
 
+def _retry_backoff_delay(attempt: int) -> float:
+    """Jittered retry delay for transient upstream failures."""
+    return jittered_delay(attempt, LLMConfig.RETRY_DELAY, cap=4.0)
+
+
 def _call_timeout(read_timeout) -> httpx.Timeout:
     """Per-request timeout for non-streaming LLM calls (connect from config)."""
     return httpx.Timeout(connect=LLMConfig.CONNECT_TIMEOUT, read=float(read_timeout), write=10.0, pool=5.0)
@@ -230,6 +236,74 @@ def _first_token_timeout(url: str, stream_timeout: int) -> float:
     if _is_managed_stream_endpoint(url):
         return min(60.0, float(stream_timeout))
     return 0.0
+
+
+async def _iter_stream_lines_with_first_event_watchdog(response, budget: float, meaningful_line):
+    """Yield SSE lines, bounding the wait for the first meaningful event.
+
+    Hosted providers keep their existing behavior unless the operator sets
+    ODYSSEUS_FIRST_TOKEN_TIMEOUT. Heartbeat frames do not satisfy the watchdog.
+    """
+    iterator = response.aiter_lines().__aiter__()
+    deadline = time.monotonic() + budget if budget > 0 else None
+    seen_meaningful = False
+    while True:
+        try:
+            if deadline is not None and not seen_meaningful:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise asyncio.TimeoutError
+                line = await asyncio.wait_for(iterator.__anext__(), timeout=remaining)
+            else:
+                line = await iterator.__anext__()
+        except StopAsyncIteration:
+            break
+        except asyncio.TimeoutError as exc:
+            raise httpx.ReadTimeout("upstream emitted no first stream event") from exc
+        if deadline is not None and not seen_meaningful and meaningful_line(line):
+            seen_meaningful = True
+        yield line
+
+
+def _json_first_event_predicate(allowed_types=()):
+    """Build a predicate that ignores SSE heartbeats and empty frames."""
+
+    def _predicate(line: str) -> bool:
+        if not line or not line.startswith("data:"):
+            return False
+        data = line[5:].strip()
+        if not data.startswith("{"):
+            return False
+        try:
+            frame = json.loads(data)
+        except (json.JSONDecodeError, TypeError, ValueError):
+            return False
+        if not isinstance(frame, dict):
+            return False
+        if frame.get("error"):
+            return True
+        if allowed_types and frame.get("type") not in allowed_types:
+            return False
+        return bool(allowed_types) or bool(frame)
+
+    return _predicate
+
+
+def _ollama_first_event_predicate(line: str) -> bool:
+    if not line:
+        return False
+    try:
+        frame = json.loads(line)
+    except (json.JSONDecodeError, TypeError, ValueError):
+        return False
+    if not isinstance(frame, dict):
+        return False
+    if frame.get("error") or frame.get("done"):
+        return True
+    message = frame.get("message") or {}
+    if not isinstance(message, dict):
+        return False
+    return any(message.get(key) for key in ("content", "thinking", "tool_calls"))
 
 
 # Cache for LLM responses
@@ -619,6 +693,17 @@ def _get_http_client() -> httpx.AsyncClient:
             limits=_http_limits, http2=False, verify=llm_verify(),
         )
     return _http_client
+
+
+async def close_http_client() -> None:
+    """Close the process-wide async client during application shutdown."""
+    global _http_client
+    client = _http_client
+    if client is None:
+        return
+    _http_client = None
+    if not client.is_closed:
+        await client.aclose()
 
 def _get_cached_response(cache_key: str) -> Optional[str]:
     """Get cached response if it exists."""
@@ -2865,7 +2950,7 @@ async def llm_call_async(
                     f"(attempt {attempt}): HTTP {r.status_code} {friendly}"
                 )
                 if r.status_code in (429, 502, 503, 504) and attempt < max_retries:
-                    await asyncio.sleep(LLMConfig.RETRY_DELAY)
+                    await asyncio.sleep(_retry_backoff_delay(attempt))
                     continue
                 raise HTTPException(r.status_code, friendly)
             logger.info(f"LLM async call to {target_url} succeeded in {duration:.2f}s (attempt {attempt})")
@@ -2927,13 +3012,13 @@ async def llm_call_async(
             logger.warning(f"LLM async connect to {target_url} failed after {duration:.2f}s: {e}{_tail}")
             if _cooled or attempt >= max_retries:
                 raise HTTPException(503, f"Cannot reach {_host_key(target_url)}: {e}")
-            await asyncio.sleep(LLMConfig.RETRY_DELAY)
+            await asyncio.sleep(_retry_backoff_delay(attempt))
         except httpx.ReadTimeout as e:
             duration = time.time() - start
             logger.warning(f"LLM async read timed out after {duration:.2f}s: {e}")
             if attempt >= max_retries:
                 raise HTTPException(504, f"POST {target_url} timed out after {max_retries} attempts")
-            await asyncio.sleep(LLMConfig.RETRY_DELAY)
+            await asyncio.sleep(_retry_backoff_delay(attempt))
         except httpx.PoolTimeout as e:
             duration = time.time() - start
             logger.warning(f"LLM async connection pool timed out after {duration:.2f}s: {e}")
@@ -2944,7 +3029,7 @@ async def llm_call_async(
                 )
             if attempt >= max_retries:
                 raise HTTPException(504, f"POST {target_url} timed out after {max_retries} attempts")
-            await asyncio.sleep(LLMConfig.RETRY_DELAY)
+            await asyncio.sleep(_retry_backoff_delay(attempt))
         except httpx.WriteTimeout as e:
             duration = time.time() - start
             logger.warning(f"LLM async upstream timeout after {duration:.2f}s: {e}")
@@ -2955,7 +3040,7 @@ async def llm_call_async(
                 )
             if attempt >= max_retries:
                 raise HTTPException(504, f"POST {target_url} timed out after {max_retries} attempts")
-            await asyncio.sleep(LLMConfig.RETRY_DELAY)
+            await asyncio.sleep(_retry_backoff_delay(attempt))
         except httpx.ProtocolError as e:
             duration = time.time() - start
             logger.warning(f"LLM async protocol failure after {duration:.2f}s: {e}")
@@ -2966,7 +3051,7 @@ async def llm_call_async(
                 )
             if attempt >= max_retries:
                 raise HTTPException(502, f"POST {target_url} failed after {max_retries} attempts: {e}")
-            await asyncio.sleep(LLMConfig.RETRY_DELAY)
+            await asyncio.sleep(_retry_backoff_delay(attempt))
         except httpx.NetworkError as e:
             duration = time.time() - start
             logger.warning(f"LLM async network failure after {duration:.2f}s: {e}")
@@ -2977,7 +3062,7 @@ async def llm_call_async(
                 )
             if attempt >= max_retries:
                 raise HTTPException(502, f"POST {target_url} failed after {max_retries} attempts: {e}")
-            await asyncio.sleep(LLMConfig.RETRY_DELAY)
+            await asyncio.sleep(_retry_backoff_delay(attempt))
         except httpx.HTTPStatusError as e:
             status = e.response.status_code if e.response is not None else 502
             raise HTTPException(status, str(e))
@@ -3166,7 +3251,16 @@ async def _stream_llm_inner(url: str, model: str, messages: List[Dict], temperat
                     friendly = _format_chatgpt_subscription_error(r.status_code, _chatgpt_safe_error(raw, h))
                     yield f'event: error\ndata: {json.dumps({"status": r.status_code, "text": friendly})}\n\n'
                     return
-                async for line in r.aiter_lines():
+                _first_event_budget = _first_token_timeout(target_url, timeout)
+                _first_event_predicate = _json_first_event_predicate((
+                    "response.created", "response.in_progress",
+                    "response.output_item.added", "response.output_text.delta",
+                    "response.output_text.done", "response.output_item.done",
+                    "response.completed", "response.failed", "response.incomplete",
+                ))
+                async for line in _iter_stream_lines_with_first_event_watchdog(
+                    r, _first_event_budget, _first_event_predicate
+                ):
                     if not line:
                         continue
                     if line.startswith("event:"):
@@ -3287,7 +3381,10 @@ async def _stream_llm_inner(url: str, model: str, messages: List[Dict], temperat
                     friendly = _format_upstream_error(r.status_code, raw, target_url)
                     yield f'event: error\ndata: {json.dumps({"status": r.status_code, "text": friendly})}\n\n'
                     return
-                async for line in r.aiter_lines():
+                _first_event_budget = _first_token_timeout(target_url, timeout)
+                async for line in _iter_stream_lines_with_first_event_watchdog(
+                    r, _first_event_budget, _ollama_first_event_predicate
+                ):
                     if not line:
                         continue
                     try:
@@ -3386,7 +3483,14 @@ async def _stream_llm_inner(url: str, model: str, messages: List[Dict], temperat
                     friendly = _format_upstream_error(r.status_code, raw, target_url)
                     yield f'event: error\ndata: {json.dumps({"status": r.status_code, "text": friendly})}\n\n'
                     return
-                async for line in r.aiter_lines():
+                _first_event_budget = _first_token_timeout(target_url, timeout)
+                _first_event_predicate = _json_first_event_predicate((
+                    "message_start", "content_block_start", "content_block_delta",
+                    "content_block_stop", "message_delta", "message_stop",
+                ))
+                async for line in _iter_stream_lines_with_first_event_watchdog(
+                    r, _first_event_budget, _first_event_predicate
+                ):
                     # SSE allows "data:value" with no space after the colon
                     # (the space is optional per the spec). Some gateways and
                     # local servers omit it; gating on "data: " dropped their
@@ -4281,7 +4385,7 @@ async def _stream_candidate_with_context_recovery(
                         model,
                         _stream_error_status(chunk),
                     )
-                    await asyncio.sleep(LLMConfig.RETRY_DELAY)
+                    await asyncio.sleep(_retry_backoff_delay(1))
                     retry = True
                     break
 

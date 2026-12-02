@@ -28,5 +28,5 @@ TOOL_TAGS = {
     "tail_serve_output", "list_downloads", "cancel_download", "search_hf_models",
     "list_cached_models", "list_serve_presets", "serve_preset", "adopt_served_model",
     "list_cookbook_servers", "edit_image", "trigger_research", "manage_research",
-    "app_api",
+    "app_api", "delegate_task",
 } | BUILTIN_EMAIL_TOOLS

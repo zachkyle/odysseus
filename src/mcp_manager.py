@@ -19,6 +19,11 @@ logger = logging.getLogger(__name__)
 
 BROWSER_MCP_SERVER_ID = "builtin_browser"
 
+# Local stdio servers can fail once during a busy restart. One retry recovers
+# them without changing tool permissions or transport selection.
+_MCP_STDIO_CONNECT_ATTEMPTS = 2
+_MCP_STDIO_CONNECT_RETRY_DELAY_S = 0.5
+
 
 def browser_mcp_call_timeout() -> float:
     """Upper bound for one Playwright MCP tool call, in seconds."""
@@ -509,27 +514,59 @@ class McpManager:
     async def _connect_with_timeout(self, srv):
         args = json.loads(srv.args) if srv.args else []
         env = json.loads(srv.env) if srv.env else {}
+        attempts = _MCP_STDIO_CONNECT_ATTEMPTS if srv.transport == "stdio" else 1
+        last_error = None
+        timed_out = False
 
-        try:
-            await asyncio.wait_for(
-                self.connect_server(
-                    server_id=srv.id,
-                    name=srv.name,
-                    transport=srv.transport,
-                    command=srv.command,
-                    args=args,
-                    env=env,
-                    url=srv.url,
-                ),
-                timeout=20,
-            )
-        except asyncio.TimeoutError:
-            logger.warning("Timed out connecting to %s", srv.name)
-            self._connections[srv.id] = {
-                "status": "timeout",
-                "error": f"Timed out after 20 seconds",
-                "name": srv.name,
-            }
+        for attempt in range(1, attempts + 1):
+            try:
+                connected = await asyncio.wait_for(
+                    self.connect_server(
+                        server_id=srv.id,
+                        name=srv.name,
+                        transport=srv.transport,
+                        command=srv.command,
+                        args=args,
+                        env=env,
+                        url=srv.url,
+                    ),
+                    timeout=20,
+                )
+                if connected or attempt == attempts:
+                    return connected
+                last_error = "Connection attempt failed"
+                logger.warning(
+                    "MCP connection attempt %s/%s failed for %s; retrying",
+                    attempt,
+                    attempts,
+                    srv.name,
+                )
+            except asyncio.TimeoutError:
+                timed_out = True
+                last_error = "Timed out after 20 seconds"
+                logger.warning(
+                    "Timed out connecting to %s (attempt %s/%s)",
+                    srv.name,
+                    attempt,
+                    attempts,
+                )
+            except Exception as exc:
+                last_error = str(exc) or exc.__class__.__name__
+                logger.warning(
+                    "Failed to connect to %s (attempt %s/%s): %s",
+                    srv.name,
+                    attempt,
+                    attempts,
+                    last_error,
+                )
+            if attempt < attempts:
+                await asyncio.sleep(_MCP_STDIO_CONNECT_RETRY_DELAY_S)
+
+        self._connections[srv.id] = {
+            "status": "timeout" if timed_out else "error",
+            "error": last_error or "Connection failed",
+            "name": srv.name,
+        }
 
     def _register_resource_connection(self, server_id, session):
         from uuid import uuid4

@@ -37,6 +37,8 @@ def _completed_tool_turn(user_text, *tools):
     "list OSIRIS tools you have",
     "check CVE-2021-44228",
     "show flights on the OSIRIS dashboard",
+    "Call mcp__osiris01__osiris_feed now with kind fires",
+    "Use osiris_feed to get California fires",
     "show the satellite layer",
     "show cctv cameras in Tokyo",
     "show the wind layer",

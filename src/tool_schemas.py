@@ -1919,6 +1919,26 @@ FUNCTION_TOOL_SCHEMAS = [
             }
         }
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "delegate_task",
+            "description": "Hand one bounded task to an external coding agent (read-only). Use it for multi-step code reading or analysis that would take many separate tool calls: tracing a bug across files, mapping how a feature works, or answering a question that needs grep plus reads plus a summary. The external agent works in one directory, cannot change files, and returns a short written report. It is slow: expect one to two minutes per call. Do not use it for a single file read or a question one tool already answers. Do not use it to make changes.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "runtime": {"type": "string", "enum": ["opencode"], "description": "External agent to run. Only 'opencode' is wired today."},
+                    "task": {"type": "string", "description": "One clear task in plain English: what to find out, and what to report back. Maximum 8000 characters."},
+                    "workdir": {"type": "string", "description": "Absolute path of the directory to work in. Must be inside an approved root, such as /home/opc/odysseus."},
+                    "mode": {"type": "string", "enum": ["read_only"], "description": "Only 'read_only' is allowed today."},
+                    "session": {"type": "string", "description": "Optional earlier session id (ses_...) to continue the same conversation."},
+                    "model": {"type": "string", "description": "Optional model override in provider/model form."},
+                    "timeout_s": {"type": "integer", "description": "Hard limit in seconds. Range 30 to 1800. Default 600."}
+                },
+                "required": ["runtime", "task", "workdir", "mode"]
+            }
+        }
+    },
 ]
 
 
