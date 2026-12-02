@@ -246,10 +246,30 @@ This host runs the app. GitHub-hosted runners cannot reach `127.0.0.1:7011`. Use
 
 `scripts/restart_app.sh`:
 
-1. Find the uvicorn PID on `127.0.0.1:7011`.
-2. Send `TERM`, wait 20 s, then `KILL`.
-3. Start `setsid nohup ./venv/bin/python -m uvicorn app:app --host 127.0.0.1 --port 7011`.
-4. Poll `GET /api/health` for 60 s. Exit non-zero on failure.
+1. If `/etc/systemd/system/odysseus-app.service` exists, run
+   `sudo -n systemctl restart odysseus-app.service`. systemd owns the process,
+   so this is the only correct way to restart it. A manual kill-and-start
+   leaves an orphan outside the unit cgroup, and `Restart=on-failure` can then
+   start a second process that fights for port 7011.
+2. If the unit does not exist, fall back to the manual path: find the uvicorn
+   PID on `127.0.0.1:7011`, send `TERM`, wait 20 s, then `KILL`, and start
+   `setsid nohup ./venv/bin/python -m uvicorn app:app --host 127.0.0.1 --port 7011`.
+3. Poll `GET /api/health` for 60 s. Exit non-zero on failure.
+
+Live check on 2026-12-02: restart through systemd reached HTTP 200 in 14 s.
+
+Current app supervision on this host:
+
+| Item | Value |
+|---|---|
+| Unit | `odysseus-app.service`, system unit, `enabled` |
+| Restart policy | `Restart=on-failure`, `RestartSec=10` |
+| Process domain | `initrc_t`, which includes `unconfined_domain_type` |
+| Port | `127.0.0.1:7011` |
+
+`initrc_t` matters. The app must execute `~/.opencode/bin/opencode` for
+`delegate_task`, and that file is labelled `user_home_t`. A domain without
+`unconfined_domain_type` would be refused here.
 
 Do not probe `GET /`. It returns `302` to `/login` when no session cookie is
 present, so a healthy app looks unhealthy. `GET /api/health` returns `200`
