@@ -17,10 +17,29 @@ set -uo pipefail
 APP_DIR="${ODYSSEUS_APP_DIR:-/home/opc/odysseus}"
 BRANCH="${1:-${ODYSSEUS_DEPLOY_BRANCH:-main}}"
 HEALTH_URL="http://127.0.0.1:${ODYSSEUS_PORT:-7011}/api/health"
+LOG_DIR="$APP_DIR/data/logs"
+LOG_FILE="$LOG_DIR/deploy.log"
 NTFY_ENV="${ODYSSEUS_NTFY_ENV:-/home/opc/.config/ntfy/client.env}"
 NTFY_URL="${ODYSSEUS_NTFY_URL:-https://prototype-instance.tail44acb4.ts.net:8443/odysseus-health}"
 
-log() { printf '%s deploy: %s\n' "$(date -u +%FT%TZ)" "$*"; }
+log() {
+  local line
+  line=$(printf '%s deploy: %s' "$(date -u +%FT%TZ)" "$*")
+  printf '%s\n' "$line"
+  [ -d "$LOG_DIR" ] && printf '%s\n' "$line" >>"$LOG_FILE"
+}
+
+# journald on this host is runtime-only: /var/log/journal does not exist, and
+# a reboot discards the journal. This file is the durable record of what the
+# timer did. Keep it small.
+rotate_log() {
+  [ -f "$LOG_FILE" ] || return 0
+  [ "$(stat -c %s "$LOG_FILE" 2>/dev/null || echo 0)" -gt 2097152 ] || return 0
+  tail -n 500 "$LOG_FILE" >"$LOG_FILE.tmp" 2>/dev/null && mv "$LOG_FILE.tmp" "$LOG_FILE"
+}
+
+mkdir -p "$LOG_DIR" 2>/dev/null || true
+rotate_log
 
 notify() {
   local title="$1" msg="$2"

@@ -23,6 +23,7 @@ Nice=5
 # Exit 4 means "no green CI run yet". That is a normal waiting state, not a
 # broken deploy. Real failures (exit 2) and repo problems (exit 3) stay red.
 SuccessExitStatus=4
-# Keep the last run's journal readable for a rollback drill.
+# Keep the last run readable. journald here is runtime-only, so the durable
+# record is data/logs/deploy.log, written by the script itself.
 StandardOutput=journal
 StandardError=journal
