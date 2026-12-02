@@ -42,6 +42,11 @@ answered correctly, changed no file, and could not read `.env`. A write
 attempt failed in the kernel with `Read-only file system`. Wall time: 73 s on
 1 vCPU.
 
+No new CI job is needed. `python-tests` in `.github/workflows/ci.yml` runs
+`pytest --shard N/4`, which partitions collected tests by file. Checked with
+`--collect-only` per shard: shard 1 has 7 delegation tests, shard 2 has 8,
+shard 3 has 18, shard 4 has 0. Total 33, the same as the local run.
+
 
 ## 1. Problem
 
