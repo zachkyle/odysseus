@@ -353,19 +353,28 @@ Baseline file: `data/evals/nightly/baseline.json`. Commit the schema, not the da
 
 No model job runs on push. Training is a decision, not a reaction.
 
-### P5 — OpenCode maintainer bot (optional, after P1–P3)
+### P5 — The Software Engineer (optional, after P1–P3)
 
 A scheduled OpenCode run that works on one labeled issue at a time.
 
-`scripts/agent_maintainer.sh`:
+`scripts/software_engineer.sh`:
 
 1. `gh issue list --label agent-ok --state open --limit 1`.
-2. Create a worktree: `opencode run --worktree --format json --agent build -m opencode/big-pickle "<issue + repo rules>"`.
+2. Create a worktree: `opencode run --worktree --format json --agent "The Software Engineer" -m opencode/big-pickle "<issue + repo rules>"`.
 3. Run focused tests.
 4. `gh pr create --base dev --draft`.
 5. Stop. A human reviews.
 
 Guardrails: one issue per run, max one PR per day, draft only, never push to `main`, no secrets in the worktree, and the `agent-ok` label is applied by the owner only.
+
+Agent definition: `.opencode/agents/The Software Engineer.md`. The agent id is
+`The Software Engineer`, taken from the file name. OpenCode v2.4.0 ignores a
+`name` override in Markdown frontmatter, so the file name carries the name.
+Use `--agent "The Software Engineer"`. `mode: all`, `steps: 40`. Its
+permissions deny secret reads, push to `main` or `master`, force-push,
+`gh pr merge`, `gh release`, `sudo`, and `git reset --hard`. It asks before
+`git push`, `gh pr create`, and `gh workflow run`. It never merges and never
+deploys.
 
 ## 8. Metrics and promotion gates
 
@@ -411,7 +420,7 @@ Promotion rule: a model or a code change ships only when every gate passes on th
 | 4 | `restart_app.sh`, `deploy_local.sh`, systemd timer, rollback drill | 4–6 h | Medium | Done. Timer installed as a systemd **user** unit and enabled. Rollback drill still open. |
 | 5 | Nightly eval + ntfy baseline | 4–6 h | Low | Not started. |
 | 6 | Runpod training loop, only with evidence | weeks | Medium, costs money | Deferred by owner. |
-| 7 | OpenCode maintainer bot | optional | High | Not started. |
+| 7 | The Software Engineer | optional | High | Agent definition written. Timer not started. |
 
 ## 12. Decisions needed
 
