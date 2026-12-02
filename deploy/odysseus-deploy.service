@@ -1,13 +1,19 @@
 [Unit]
 Description=Deploy a green Odysseus commit on this host
 Documentation=file:///home/opc/odysseus/plans/ODYSSEUS_EXTERNAL_AGENT_PIPELINE.md
-After=network-online.target
-Wants=network-online.target
+# This is a systemd USER unit, not a system unit. Install it in
+# ~/.config/systemd/user/ and start it with `systemctl --user`.
+#
+# Why user scope: on this Oracle Linux host, SELinux is enforcing. A system
+# service runs as unconfined_service_t and cannot execute files labelled
+# user_home_t. The Odysseus app must execute files under /home/opc
+# (~/.opencode/bin/opencode, venv/bin/python), so the app must stay in
+# unconfined_t. A user unit runs in unconfined_t, so the restart keeps the
+# app in the domain it already uses.
+After=default.target
 
 [Service]
 Type=oneshot
-User=opc
-Group=opc
 WorkingDirectory=/home/opc/odysseus
 Environment=HOME=/home/opc
 Environment=PATH=/home/opc/.opencode/bin:/usr/local/bin:/usr/bin:/bin
