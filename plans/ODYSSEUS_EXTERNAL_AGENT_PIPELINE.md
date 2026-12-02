@@ -35,7 +35,7 @@ model. The weak local models stay out of the heavy path.
 | `tests/test_delegation_contract.py` | Schema and registry contract. |
 | `scripts/restart_app.sh` | Stop the listener on 7011, start it, wait for HTTP 200. |
 | `scripts/deploy_local.sh` | Green-SHA check, fast-forward, compile, restart, rollback. |
-| `deploy/odysseus-deploy.service`, `.timer` | 10-minute deploy check. Not installed yet. |
+| `deploy/odysseus-deploy.service`, `.timer` | 10-minute deploy check. Installed as a systemd **user** unit and enabled on 2026-12-02. |
 
 Live proof on 2026-12-02: a read-only delegation against `/home/opc/odysseus`
 answered correctly, changed no file, and could not read `.env`. A write
@@ -244,24 +244,63 @@ This host runs the app. GitHub-hosted runners cannot reach `127.0.0.1:7011`. Use
 1. Find the uvicorn PID on `127.0.0.1:7011`.
 2. Send `TERM`, wait 20 s, then `KILL`.
 3. Start `setsid nohup ./venv/bin/python -m uvicorn app:app --host 127.0.0.1 --port 7011`.
-4. Poll `GET /` for 60 s. Exit non-zero on failure.
+4. Poll `GET /api/health` for 60 s. Exit non-zero on failure.
+
+Do not probe `GET /`. It returns `302` to `/login` when no session cookie is
+present, so a healthy app looks unhealthy. `GET /api/health` returns `200`
+without a cookie. The script accepts any `2xx` or `3xx` as healthy.
 
 `scripts/deploy_local.sh`:
 
 1. Refuse if `git status --porcelain --untracked-files=no` is non-empty. Only tracked changes can block a fast-forward. Untracked files are reported, not fatal.
 2. `git fetch origin main`.
-3. If `origin/main` equals `HEAD`, exit.
-4. `gh run list --branch main --limit 40 --json headSha,conclusion,status` must contain `conclusion: success` for that SHA.
-5. `git merge --ff-only origin/main`.
-6. `./venv/bin/python -m compileall -q app.py routes src core services`.
-7. `./scripts/restart_app.sh`.
-8. On any failure: `git reset --hard <previous SHA>`, restart, notify ntfy, exit non-zero.
+3. If `origin/main` equals `HEAD`, exit 0.
+4. If local `HEAD` is ahead of `origin/main`, exit 0. Local commits are a normal state, not a failure.
+5. If local `HEAD` and `origin/main` have diverged, exit 3.
+6. `gh run list --branch main --limit 40 --json headSha,conclusion,status` must contain `conclusion: success` for that SHA. Exit 4 if no green run exists yet.
+7. `git merge --ff-only origin/main`.
+8. `./venv/bin/python -m compileall -q app.py routes src core services`.
+9. `./scripts/restart_app.sh`.
+10. On any failure: `git reset --hard <previous SHA>`, restart, notify ntfy, exit 2.
+
+Exit code 4 means "wait for CI". The service lists it in `SuccessExitStatus`,
+so a normal wait does not show as a failed unit.
 
 Known blocker on 2026-12-02: CI on `main` is red at `6aa06596` for every
-workflow. The gate will refuse to deploy until a green run exists. Fix CI
-before enabling the timer.
+workflow. The gate therefore exits 4 and deploys nothing until a green run
+exists. This is a CI problem, not a deploy problem.
 
-`deploy/odysseus-deploy.service` + `.timer`: every 10 minutes, `Persistent=true`, run as `opc`.
+### P2a — unit scope: user, not system
+
+`deploy/odysseus-deploy.service` and `.timer` are **systemd user units**,
+installed in `~/.config/systemd/user/`. Do not install them in
+`/etc/systemd/system/`.
+
+Reason: SELinux is enforcing. A system unit runs as
+`unconfined_service_t`. That domain cannot execute files labelled
+`user_home_t`. A first attempt failed with `status=203/EXEC`,
+`Permission denied`, before the script ran a single line.
+
+The Odysseus app must execute files under `/home/opc`:
+`~/.opencode/bin/opencode` (label `user_home_t`) and `venv/bin/python`.
+So the app must stay in `unconfined_t`. A user unit runs in
+`unconfined_t` and keeps the app in that domain when it restarts it.
+
+Install:
+
+```
+ln -sfn /home/opc/odysseus/deploy/odysseus-deploy.service ~/.config/systemd/user/
+ln -sfn /home/opc/odysseus/deploy/odysseus-deploy.timer   ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now odysseus-deploy.timer
+```
+
+The symlinks keep the installed units equal to the repo copy. A commit that
+changes a unit needs `systemctl --user daemon-reload`.
+
+`loginctl show-user opc --property=Linger` returns `Linger=yes`, so the user
+manager starts at boot with no login. The timer survives a reboot.
+
 Timer uses the existing `gh` login at `/home/opc/.config/gh/hosts.yml`. If that is not acceptable for automation, create a fine-grained read-only token and store it in `/home/opc/.config/odysseus/deploy.env` with mode 0600. Do not put it in the vault.
 
 ### P3 — nightly capability eval (Oracle systemd timer)
@@ -269,7 +308,9 @@ Timer uses the existing `gh` login at `/home/opc/.config/gh/hosts.yml`. If that 
 `scripts/nightly_capability_eval.sh` runs three suites against 7011 with an isolated QA owner:
 
 1. Read-only 10-family routing.
-2. Delegation smoke: 10 read-only tasks, 2 write tasks into a disposable worktree.
+2. Delegation smoke: 10 read-only tasks. Write tasks are not included yet,
+   because `delegate_task` refuses `write` mode until a confirmation flow
+   exists.
 3. External bridge smoke: OpenCode session create, one read-only query, resume.
 
 Output: `data/evals/nightly/<date>.json` plus a Markdown summary. Compare to the last green run. Notify ntfy on regression.
@@ -342,7 +383,7 @@ Promotion rule: a model or a code change ships only when every gate passes on th
 | 1 | `delegate_task` + policy + OpenCode adapter + tests | 1–2 days | Medium | **Done**, read-only only. |
 | 2 | Claude adapter + offering rule + UI approval route | 1 day | Medium | Deferred by owner. |
 | 3 | Layer 2 model flags and fallback order | 2–4 h | Low | Not started. |
-| 4 | `restart_app.sh`, `deploy_local.sh`, systemd timer, rollback drill | 4–6 h | Medium | Scripts written. Timer not installed. |
+| 4 | `restart_app.sh`, `deploy_local.sh`, systemd timer, rollback drill | 4–6 h | Medium | Done. Timer installed as a systemd **user** unit and enabled. Rollback drill still open. |
 | 5 | Nightly eval + ntfy baseline | 4–6 h | Low | Not started. |
 | 6 | Runpod training loop, only with evidence | weeks | Medium, costs money | Deferred by owner. |
 | 7 | OpenCode maintainer bot | optional | High | Not started. |
@@ -352,14 +393,13 @@ Promotion rule: a model or a code change ships only when every gate passes on th
 Answered on 2026-12-02:
 
 1. Delegation scope: **read-only first**. Write mode waits for a confirmation flow.
-2. Deploy timer: **yes, with rollback**. Not installed yet; CI must be green first.
+2. Deploy timer: **yes, with rollback**. Installed as a systemd user unit and enabled. It exits 4 (wait) until CI on `main` is green.
 3. Training: **later, after evidence**.
 4. Runtime order: **OpenCode only for now**. Claude Code later. OpenClaw is not installed.
 5. Hardware: **this host only**. No cloud spend now.
 
 Still open:
 
-1. Approve a restart of the Odysseus listener on 7011 so the new tool loads. This ends active chat streams.
-2. Commit the 74 modified tracked files on a `local/...` branch, so the deploy gate can run.
-3. Fix the red CI on `main`, so the deploy gate has a green SHA to accept.
-4. Approve the deploy token: existing `gh` login, or a read-only token in `/home/opc/.config/odysseus/deploy.env` with mode 0600.
+1. Fix the red CI on `main`, so the deploy gate has a green SHA to accept.
+2. Run a rollback drill on `deploy_local.sh` when a green run exists.
+3. Approve a write-mode design for `delegate_task`, with a confirmation flow.
