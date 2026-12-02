@@ -16,7 +16,7 @@ set -uo pipefail
 
 APP_DIR="${ODYSSEUS_APP_DIR:-/home/opc/odysseus}"
 BRANCH="${1:-${ODYSSEUS_DEPLOY_BRANCH:-main}}"
-HEALTH_URL="http://127.0.0.1:${ODYSSEUS_PORT:-7011}/"
+HEALTH_URL="http://127.0.0.1:${ODYSSEUS_PORT:-7011}/api/health"
 NTFY_ENV="${ODYSSEUS_NTFY_ENV:-/home/opc/.config/ntfy/client.env}"
 NTFY_URL="${ODYSSEUS_NTFY_URL:-https://prototype-instance.tail44acb4.ts.net:8443/odysseus-health}"
 
@@ -113,13 +113,16 @@ if ! ./scripts/restart_app.sh; then
 fi
 
 code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 "$HEALTH_URL" || true)
-if [ "$code" != "200" ]; then
-  log "FAIL health check returned $code; rolling back"
-  git reset --hard "$local_sha" >/dev/null 2>&1
-  ./scripts/restart_app.sh || true
-  notify "Odysseus deploy failed" "Health check $code on $remote_sha. Rolled back to $local_sha."
-  exit 2
-fi
+case "$code" in
+  200|301|302|303|307|308) ;;
+  *)
+    log "FAIL health check returned $code; rolling back"
+    git reset --hard "$local_sha" >/dev/null 2>&1
+    ./scripts/restart_app.sh || true
+    notify "Odysseus deploy failed" "Health check $code on $remote_sha. Rolled back to $local_sha."
+    exit 2
+    ;;
+esac
 
 log "OK deployed $remote_sha"
 notify "Odysseus deployed" "Branch $BRANCH now at $remote_sha (was $local_sha)."

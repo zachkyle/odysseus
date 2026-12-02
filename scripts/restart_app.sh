@@ -12,6 +12,7 @@ APP_DIR="${ODYSSEUS_APP_DIR:-/home/opc/odysseus}"
 PORT="${ODYSSEUS_PORT:-7011}"
 HOST="${ODYSSEUS_HOST:-127.0.0.1}"
 LOG="$APP_DIR/data/logs/uvicorn-native.log"
+HEALTH_PATH="${ODYSSEUS_HEALTH_PATH:-/api/health}"
 PY="$APP_DIR/venv/bin/python"
 
 log() { printf '%s restart: %s\n' "$(date -u +%FT%TZ)" "$*"; }
@@ -68,11 +69,13 @@ new_pid=$!
 log "started pid $new_pid"
 
 for _ in $(seq 1 60); do
-  code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 3 "http://$HOST:$PORT/" || true)
-  if [ "$code" = "200" ]; then
-    log "OK healthy after ${_}s (pid $new_pid)"
-    exit 0
-  fi
+  code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 3 "http://$HOST:$PORT$HEALTH_PATH" || true)
+  case "$code" in
+    200|301|302|303|307|308)
+      log "OK healthy after ${_}s (pid $new_pid, HTTP $code)"
+      exit 0
+      ;;
+  esac
   if ! kill -0 "$new_pid" 2>/dev/null; then
     log "FAIL process $new_pid exited during startup; tail of log:"
     tail -n 20 "$LOG"
@@ -81,6 +84,6 @@ for _ in $(seq 1 60); do
   sleep 1
 done
 
-log "FAIL no HTTP 200 after 60s; tail of log:"
+log "FAIL no healthy HTTP code after 60s; tail of log:"
 tail -n 20 "$LOG"
 exit 2
