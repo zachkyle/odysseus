@@ -44,7 +44,9 @@ _REDIRECT_BASE = _resolve_redirect_base()
 REDIRECT_URI = f"{_REDIRECT_BASE}/api/mcp/oauth/callback"
 
 # How long the background connect waits for the user to authorize before giving up.
-AUTH_WAIT_SECONDS = 300
+# A retry cancels the previous attempt, so a long window costs nothing: it only
+# means a link you were slow to open still works.
+AUTH_WAIT_SECONDS = 900
 
 _pending: Dict[str, asyncio.Future] = {}   # state -> Future[(code, state)]
 _pending_ts: Dict[str, float] = {}         # state -> monotonic timestamp, for pruning
@@ -320,7 +322,16 @@ def build_provider(server_id: str, url: str, on_redirect=None):
             return code, ret_state
         finally:
             _discard_pending(state)
-            _auth_urls.pop(server_id, None)
+            # _auth_urls is keyed by server, so a flow that expires or is
+            # abandoned must not erase the URL of a newer flow for the same
+            # server. Only drop the entry that belongs to this state.
+            current = _auth_urls.get(server_id)
+            current_state = (
+                (parse_qs(urlparse(current).query).get("state") or [None])[0]
+                if current else None
+            )
+            if current_state == state:
+                _auth_urls.pop(server_id, None)
 
     return OAuthClientProvider(
         server_url=url,
