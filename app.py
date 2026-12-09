@@ -282,6 +282,12 @@ if AUTH_ENABLED:
         "/api/auth/integrations/presets",
         "/api/health",
         "/api/version",
+        # OAuth redirect target. The browser arrives here as a top-level GET
+        # from the authorization server, often in a profile that holds no
+        # Odysseus session. The handler is gated by the random, single-use
+        # `state` it just issued, and the legacy Google path still calls
+        # require_admin() before exchanging the code.
+        "/api/mcp/oauth/callback",
         "/login",
     }
     AUTH_EXEMPT_PREFIXES = [
@@ -1256,6 +1262,12 @@ async def _startup_event():
             logger.warning("User MCP startup timed out (non-critical)")
         except BaseException as e:
             logger.warning(f"MCP startup failed (non-critical): {type(e).__name__}: {e}")
+        # Constant uplink: reconnect enabled servers that drop after startup.
+        try:
+            _startup_tasks.append(asyncio.create_task(mcp_manager.watchdog_loop()))
+            logger.info("MCP watchdog started (interval 120s)")
+        except BaseException as e:
+            logger.warning(f"MCP watchdog failed to start (non-critical): {e}")
 
     _startup_tasks.append(asyncio.create_task(_startup_mcp_connections()))
 
