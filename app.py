@@ -774,6 +774,9 @@ app.include_router(setup_osiris_proxy_routes(app))
 from routes.opensky_viewer_routes import setup_opensky_viewer_routes
 app.include_router(setup_opensky_viewer_routes(app))
 
+from routes.rtlsdr_routes import setup_rtlsdr_routes
+app.include_router(setup_rtlsdr_routes())
+
 # Research (background deep-research tasks)
 from routes.research.research_routes import setup_research_routes
 app.include_router(setup_research_routes(research_handler, session_manager=session_manager))
@@ -1005,6 +1008,34 @@ async def serve_tasks(request: Request):
 @app.get("/library")
 async def serve_library(request: Request):
     return await serve_index(request)
+
+@app.post("/api/optimize/scan")
+async def optimize_scan(request: Request):
+    """Run a read-only Optimize sweep of the local SkyNet/Odysseus ecosystem. Non-destructive."""
+    import subprocess, sys
+    try:
+        script = os.path.join(BASE_DIR, "scripts", "optimize_scan.py")
+        result = subprocess.run([sys.executable, script], capture_output=True, text=True, timeout=60, env={**os.environ, "ODYSSEUS_ROOT": BASE_DIR})
+        if result.returncode != 0:
+            raise HTTPException(status_code=500, detail=result.stderr[:500] or "optimize scan failed")
+        return JSONResponse(content=json.loads(result.stdout))
+    except json.JSONDecodeError as e:
+        raise HTTPException(status_code=500, detail=f"scan output parse error: {e}")
+    except subprocess.TimeoutExpired:
+        raise HTTPException(status_code=504, detail="optimize scan timed out")
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e)[:500])
+
+@app.get("/api/skills/finance/hedge-fund-daily/markets_display.json")
+async def serve_markets_display(request: Request):
+    """Serve the daily Hedge-Fund markets display data for the Markets tile."""
+    from pathlib import Path
+    markets_file = Path(BASE_DIR) / "data" / "skills" / "finance" / "hedge-fund-daily" / "markets_display.json"
+    if markets_file.exists():
+        return FileResponse(markets_file, media_type="application/json")
+    raise HTTPException(status_code=404, detail="Markets display data not available yet")
 
 @app.get("/backgrounds")
 async def serve_backgrounds(request: Request):

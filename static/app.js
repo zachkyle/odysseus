@@ -3,16 +3,16 @@
 // ES6 module — entry point, no exports (wires all modules together)
 // ============================================
 import Storage from './js/storage.js';
-import uiModule from './js/ui.js?v=20260916largetoolscroll1';
+import uiModule from './js/ui.js?v=f280bcecdc';
 import workspaceModule from './js/workspace.js';
-import fileHandlerModule from './js/fileHandler.js?v=20261125livelabels2';
+import fileHandlerModule from './js/fileHandler.js?v=40b24f6519';
 import modelsModule from './js/models.js';
 import ragModule from './js/rag.js';
-import presetsModule from './js/presets.js?v=20260908personaname1';
+import presetsModule from './js/presets.js?v=1bff91896f';
 import searchModule from './js/search.js';
-import chatModule from './js/chat.js?v=20260917toolttft1';
-import compareModule from './js/compare/index.js?v=20260909mobilepaneaddscroll1';
-import documentModule from './js/document.js?v=20260916docctx2';
+import chatModule from './js/chat.js?v=38d99d24c3';
+import compareModule from './js/compare/index.js?v=9cd1dfba84';
+import documentModule from './js/document.js?v=10a578e28c';
 import searchChatModule from './js/search-chat.js';
 import { makeWindowDraggable } from './js/windowDrag.js';
 import {
@@ -22,7 +22,7 @@ import {
   settleSessionHydration
 } from './js/startupShell.js';
 import markdownModule from './js/markdown.js';
-import chatRenderer from './js/chatRenderer.js?v=20260914metricssummary1';
+import chatRenderer from './js/chatRenderer.js?v=19f8f4c6b8';
 // Keep this specifier identical to every consumer (especially chat.js).
 // Different query strings create separate ES-module instances with separate
 // current-session state, so the picker can display one model while chat sends
@@ -32,20 +32,20 @@ import { startBackgroundToolJobs } from './js/backgroundToolJobs.js';
 import memoryModule from './js/memory.js';
 import voiceRecorderModule from './js/voiceRecorder.js';
 import censorModule from './js/censor.js';
-import galleryModule from './js/gallery.js?v=20260910promptcopy1';
-import { UI_VIS_DEFAULT_OFF, resolveVisibility } from './js/ui_visibility.js?v=20260829chatstyle12';
-import tasksModule from './js/tasks.js?v=20260914taskmodel1';
-import calendarModule from './js/calendar.js?v=20260914emailsource11';
-import notesModule from './js/notes.js?v=20260911notesselectioncancel1';
-import adminModule from './js/admin.js?v=20260929csssplit';
-import settingsModule from './js/settings.js?v=20260912writingstyle3';
+import galleryModule from './js/gallery.js?v=bd728c96ab';
+import { UI_VIS_DEFAULT_OFF, resolveVisibility } from './js/ui_visibility.js?v=c9b7153454';
+import tasksModule from './js/tasks.js?v=00f034c897';
+import calendarModule from './js/calendar.js?v=2b421f0e51';
+import notesModule from './js/notes.js?v=f63c0ba925';
+import adminModule from './js/admin.js?v=2a6a9a74bd';
+import settingsModule from './js/settings.js?v=4876008f69';
 // Eagerly bind unified minimize/restore behavior across all tool modals.
 import './js/modalManager.js';
-import './js/chipScroll.js?v=20260903calendarchips1';
-import './js/mobileBulkSelect.js?v=20260910selecthold1';
+import './js/chipScroll.js?v=3ad945ebf9';
+import './js/mobileBulkSelect.js?v=8b15299ad7';
 // Desktop window tiling — drag a modal near an edge/corner to snap.
-import './js/tileManager.js?v=20260910responsivebounds1';
-import themeModule from './js/theme.js?v=20260911organsrain1';
+import './js/tileManager.js?v=573caa79c5';
+import themeModule from './js/theme.js?v=d6a7052066';
 // IMPORTANT: import cookbook.js with NO ?v= query — the same plain specifier
 // every other importer (cookbook-hwfit.js / cookbook-diagnosis.js) uses. A query
 // mismatch makes the browser load cookbook.js twice as separate modules (two
@@ -53,12 +53,12 @@ import themeModule from './js/theme.js?v=20260911organsrain1';
 // unversioned so this can't recur.
 import cookbookModule from './js/cookbook.js';
 import groupModule from './js/group.js';
-import * as researchPanelModule from './js/research/panel.js?v=20260913researchrailerrors1';
+import * as researchPanelModule from './js/research/panel.js?v=a1af4c67f6';
 import ttsModule from './js/tts-ai.js';
 import spinnerModule from './js/spinner.js';
-import { initKeyboardShortcuts } from './js/keyboard-shortcuts.js?v=20260829chatstyle12';
+import { initKeyboardShortcuts } from './js/keyboard-shortcuts.js?v=6029593cee';
 import { getSettings } from './js/appConfig.js';
-import { initSidebarLayout, syncRailSide } from './js/sidebar-layout.js?v=20260910sidebarbounce1';
+import { initSidebarLayout, syncRailSide } from './js/sidebar-layout.js?v=91ad3cbe99';
 import { initSectionCollapse, initSectionDrag } from './js/section-management.js';
 
 const API_BASE = window.location.origin;
@@ -182,6 +182,7 @@ function initRailHoverLabels() {
     'rail-research': 'Research',
     'rail-phone': 'Phone Sensors',
     'rail-myyt': 'My YouTube',
+    'rail-rtlsdr': 'RTL-SDR',
     'rail-email': 'Email',
     'rail-gallery': 'Gallery',
     'rail-archive': 'Library',
@@ -876,7 +877,7 @@ function initializeEventListeners() {
   // controls.
   window.closeAllPopups = function closeAllPopups(except) {
     document.querySelectorAll(
-      '.export-dropdown-menu.open, .overflow-menu.open, .model-picker-menu.open, .doc-overflow-menu.open'
+      '.export-dropdown-menu.open, .overflow-menu.open, .model-picker-menu.open, .doc-overflow-menu.open, .workspace-dropdown-menu.open'
     ).forEach(m => { if (m !== except) m.classList.remove('open'); });
     document.querySelectorAll(
       '.skill-kebab-menu, .note-reminder-menu, .task-dropdown, .doclib-card-dropdown, .email-card-dropdown, .msg-overflow-menu'
@@ -1639,6 +1640,183 @@ function initializeEventListeners() {
       const Modals = await import('./js/modalManager.js');
       if (!Modals.toggle('myyt-modal')) await openMyYT();
     });
+  }
+
+  // RTL-SDR tool button
+  const toolRtlsdrBtn = el('tool-rtlsdr-btn');
+  if (toolRtlsdrBtn) {
+    toolRtlsdrBtn.addEventListener('click', async () => {
+      const Modals = await import('./js/modalManager.js');
+      if (!Modals.toggle('rtlsdr-modal')) await openRTLSDR();
+    });
+  }
+
+  async function openRTLSDR() {
+    const Modals = await import('./js/modalManager.js');
+    let modal = document.getElementById('rtlsdr-modal');
+    if (!modal) {
+      modal = document.createElement('div');
+      modal.className = 'modal';
+      modal.id = 'rtlsdr-modal';
+      modal.innerHTML = `
+        <div class="modal-content" style="max-width:920px;width:92vw;">
+          <div class="modal-header">
+            <h4>RTL-SDR / KiwiSDR / SpyServer streaming</h4>
+            <button class="modal-close" id="rtlsdr-close" type="button">&times;</button>
+          </div>
+          <div class="modal-body" id="rtlsdr-body" style="font-size:13px;line-height:1.5;">
+            <p style="margin:0;">Loading streaming interface...</p>
+          </div>
+        </div>`;
+      document.body.appendChild(modal);
+      Modals.register('rtlsdr-modal', {
+        railBtnId: 'rail-rtlsdr',
+        sidebarBtnId: 'tool-rtlsdr-btn',
+        label: 'RTL-SDR',
+        icon: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4.9 16.1A8 8 0 1 1 19.1 16.1"/><path d="M7.8 12.9a4 4 0 1 1 8.4 0"/><line x1="12" y1="13" x2="12" y2="21"/><line x1="9" y1="21" x2="15" y2="21"/></svg>',
+        restoreFn: () => {},
+        closeFn: () => { modal.remove(); },
+      });
+      Modals.injectMinimizeButton(modal, 'rtlsdr-modal');
+      document.getElementById('rtlsdr-close').addEventListener('click', () => Modals.close('rtlsdr-modal'));
+    }
+    const body = document.getElementById('rtlsdr-body');
+    body.innerHTML = `
+      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px;">
+        <button class="icon-rail-btn" id="rtlsdr-tab-kiwi" style="width:auto;padding:4px 10px;" type="button">KiwiSDR</button>
+        <button class="icon-rail-btn" id="rtlsdr-tab-spy" style="width:auto;padding:4px 10px;" type="button">SpyServer</button>
+        <button class="icon-rail-btn" id="rtlsdr-tab-local" style="width:auto;padding:4px 10px;" type="button">RTL-SDR (local)</button>
+      </div>
+      <div id="rtlsdr-pane-kiwi"></div>
+      <div id="rtlsdr-pane-spy" style="display:none;"></div>
+      <div id="rtlsdr-pane-local" style="display:none;"></div>`;
+
+    const paneKiwi = document.getElementById('rtlsdr-pane-kiwi');
+    const paneSpy = document.getElementById('rtlsdr-pane-spy');
+    const paneLocal = document.getElementById('rtlsdr-pane-local');
+
+    // ---- tab switching ----
+    const tabs = [['rtlsdr-tab-kiwi', paneKiwi], ['rtlsdr-tab-spy', paneSpy], ['rtlsdr-tab-local', paneLocal]];
+    tabs.forEach(([id, pane]) => {
+      const btn = document.getElementById(id);
+      if (btn) btn.addEventListener('click', () => tabs.forEach(([_, p]) => { if (p) p.style.display = 'none'; }) || (pane.style.display = 'block'));
+    });
+
+    // ================= KiwiSDR pane =================
+    paneKiwi.innerHTML = `
+      <p style="margin:0 0 8px;"><strong>KiwiSDR streaming (no local hardware).</strong> Public receivers. Remote audio. KiwiSDR web UI is embedded. Original list: rx.linkfanel.net mirror of kiwisdr.com/public.</p>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px;">
+        <input id="rtlsdr-kiwi-search" placeholder="search name / location" style="flex:1;min-width:160px;padding:5px;">
+        <label style="display:flex;align-items:center;gap:4px;"><input type="checkbox" id="rtlsdr-kiwi-free"> free slot</label>
+        <button type="button" id="rtlsdr-kiwi-refresh">Refresh</button>
+      </div>
+      <div id="rtlsdr-kiwi-list" style="max-height:200px;overflow:auto;border:1px solid var(--border,#444);border-radius:6px;margin-bottom:8px;"></div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:8px;">
+        <span id="rtlsdr-kiwi-sel" style="opacity:0.8;">no receiver selected</span>
+        <button type="button" id="rtlsdr-kiwi-open" disabled>Open in new window</button>
+      </div>
+      <iframe id="rtlsdr-kiwi-frame" title="KiwiSDR streaming" referrerpolicy="no-referrer"
+        allow="autoplay; fullscreen" style="width:100%;height:420px;border:1px solid var(--border,#444);border-radius:6px;display:none;"></iframe>
+      <hr style="border:none;border-top:1px solid var(--border,#444);margin:10px 0;">
+      <p style="margin:0;opacity:0.85;">Short clip capture (not live streaming): ask Odysseus AI to call <code>mcp__sdr-kiwisdr__kiwi_tune</code>; returns a 12 kHz mono WAV in <code>/home/opc/odysseus/data/sdr-mcp/output/</code>. Can be passed to Odysseus speech-to-text.</p>`;
+
+    let kiwiSelUrl = '';
+    async function loadKiwi() {
+      const listEl = document.getElementById('rtlsdr-kiwi-list');
+      if (!listEl) return;
+      const q = encodeURIComponent((document.getElementById('rtlsdr-kiwi-search')?.value || '').trim());
+      const free = document.getElementById('rtlsdr-kiwi-free')?.checked ? 'true' : 'false';
+      listEl.innerHTML = '<p style="margin:6px;">Loading receivers...</p>';
+      try {
+        const res = await fetch(API_BASE + '/api/rtlsdr/kiwisdr/list?ext_api_only=true&limit=200&query=' + q + '&free_only=' + free);
+        const d = await res.json();
+        if (!d.ok) { listEl.innerHTML = '<p style="margin:6px;">' + escapeHtmlRtlsdr(d.error || 'failed') + '</p>'; return; }
+        const rows = d.results || [];
+        if (!rows.length) { listEl.innerHTML = '<p style="margin:6px;">no receivers</p>'; return; }
+        listEl.innerHTML = rows.map((r, i) => `
+          <div class="rtlsdr-kiwi-row" data-url="${escapeHtmlRtlsdr(r.url)}" data-name="${escapeHtmlRtlsdr(r.name)}"
+               style="padding:5px 7px;cursor:pointer;border-bottom:1px solid var(--border,#333);">
+            <div style="font-weight:600;">${escapeHtmlRtlsdr(r.name.slice(0, 80))}</div>
+            <div style="opacity:0.75;font-size:11px;">${escapeHtmlRtlsdr((r.loc || '').slice(0, 60))} &middot; ${escapeHtmlRtlsdr(r.url)} &middot; ${r.users}/${r.users_max} &middot; ext_api=${r.ext_api} &middot; ${escapeHtmlRtlsdr(r.bands_khz || '')}</div>
+          </div>`).join('');
+        listEl.querySelectorAll('.rtlsdr-kiwi-row').forEach(row => {
+          row.addEventListener('click', () => {
+            kiwiSelUrl = row.getAttribute('data-url') || '';
+            const sel = document.getElementById('rtlsdr-kiwi-sel');
+            if (sel) sel.textContent = (row.getAttribute('data-name') || '') + ' — ' + kiwiSelUrl;
+            const openBtn = document.getElementById('rtlsdr-kiwi-open');
+            if (openBtn) openBtn.disabled = !kiwiSelUrl;
+            // embed KiwiSDR web UI
+            const frame = document.getElementById('rtlsdr-kiwi-frame');
+            if (frame && kiwiSelUrl) { frame.src = kiwiSelUrl; frame.style.display = 'block'; }
+          });
+        });
+      } catch (e) {
+        listEl.innerHTML = '<p style="margin:6px;">load failed: ' + escapeHtmlRtlsdr(String(e)) + '</p>';
+      }
+    }
+
+    document.getElementById('rtlsdr-kiwi-refresh')?.addEventListener('click', loadKiwi);
+    document.getElementById('rtlsdr-kiwi-free')?.addEventListener('change', loadKiwi);
+    document.getElementById('rtlsdr-kiwi-open')?.addEventListener('click', () => {
+      if (kiwiSelUrl) window.open(kiwiSelUrl, '_blank', 'noopener,noreferrer');
+    });
+    let kiwiSearchT;
+    document.getElementById('rtlsdr-kiwi-search')?.addEventListener('input', () => { clearTimeout(kiwiSearchT); kiwiSearchT = setTimeout(loadKiwi, 350); });
+
+    // ================= SpyServer pane =================
+    paneSpy.innerHTML = `
+      <p style="margin:0 0 8px;"><strong>SpyServer streaming.</strong> SpyServer is <em>binary TCP</em> on port <code>5555</code>. It is <strong>not</strong> a web stream. No Odysseus SpyServer client yet. <strong>No local RTL-SDR hardware.</strong></p>
+      <p style="margin:0 0 8px;opacity:0.85;">Local SpyServer x64 is inert on Windows at <code>C:\Users\zachk\SpyServer</code>. Not started. No service. No firewall. No dongle. Can't stream.</p>
+      <p style="margin:0 0 8px;opacity:0.85;">Public SpyServer directory (Airspy) below. Streaming from these needs a SpyServer client + reachable server. Not wired.</p>
+      <button type="button" id="rtlsdr-spy-refresh">Load public SpyServer directory</button>
+      <div id="rtlsdr-spy-list" style="max-height:240px;overflow:auto;border:1px solid var(--border,#444);border-radius:6px;margin-top:8px;"></div>`;
+
+    async function loadSpy() {
+      const listEl = document.getElementById('rtlsdr-spy-list');
+      if (!listEl) return;
+      listEl.innerHTML = '<p style="margin:6px;">Loading...</p>';
+      try {
+        const res = await fetch(API_BASE + '/api/rtlsdr/spyserver/list?limit=50');
+        const d = await res.json();
+        if (!d.ok) { listEl.innerHTML = '<p style="margin:6px;">' + escapeHtmlRtlsdr(d.error || 'failed') + '</p>'; return; }
+        const rows = d.results || [];
+        listEl.innerHTML = rows.length ? rows.map(r => `
+          <div style="padding:5px 7px;border-bottom:1px solid var(--border,#333);font-size:11px;">
+            <div style="font-weight:600;">${escapeHtmlRtlsdr(r.owner_name || 'anonymous')} &middot; port ${r.streaming_port}</div>
+            <div style="opacity:0.75;">${escapeHtmlRtlsdr(r.os || '')} &middot; ${r.current_clients}/${r.max_clients} &middot; ${escapeHtmlRtlsdr(r.antenna_type || '')}</div>
+          </div>`).join('') : '<p style="margin:6px;">no servers</p>';
+      } catch (e) { listEl.innerHTML = '<p style="margin:6px;">load failed</p>'; }
+    }
+    document.getElementById('rtlsdr-spy-refresh')?.addEventListener('click', loadSpy);
+
+    // ================= Local RTL-SDR pane =================
+    paneLocal.innerHTML = `<p style="margin:0 0 8px;">Loading local RTL-SDR status...</p>`;
+    try {
+      const res = await fetch(API_BASE + '/api/rtlsdr/status');
+      const s = await res.json();
+      paneLocal.innerHTML = `
+        <p style="margin:0 0 8px;"><strong>${s.available ? 'Local RTL-SDR available' : 'No local RTL-SDR hardware'}</strong></p>
+        <p style="margin:0 0 8px;opacity:0.85;">${escapeHtmlRtlsdr(s.reason || '')}</p>
+        <ul style="margin:0 0 8px;padding-left:18px;">
+          <li>Hardware detected: <code>${s.hardware_detected}</code></li>
+          <li>rtl-sdr tools installed: <code>${s.tools_installed}</code></li>
+          <li>RTL-SDR devices: <code>${s.rtl_device_count}</code></li>
+          <li>Host: <code>${escapeHtmlRtlsdr(s.host || '')}</code></li>
+        </ul>
+        <p style="margin:0;opacity:0.85;">Add an RTL-SDR dongle to use local reception. No local streaming now. Use KiwiSDR or SpyServer streaming.</p>`;
+    } catch (e) {
+      paneLocal.innerHTML = '<p style="margin:0;">local status check failed</p>';
+    }
+
+    // default KiwiSDR tab
+    loadKiwi();
+  }
+
+  function escapeHtmlRtlsdr(str) {
+    return String(str == null ? '' : str).replace(/[&<>"']/g, c => (
+      { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
+    ));
   }
 
   // Calendar tool button
@@ -4383,8 +4561,10 @@ function startOdysseusApp() {
   // Rail tool buttons — delegate to sidebar tool buttons
   const _railToolMap = {
     'rail-jarvis':   'tool-jarvis-btn',
+    'rail-crypto':   'tool-crypto-btn',
     'rail-phone':    'tool-phone-btn',
     'rail-myyt':     'tool-myyt-btn',
+    'rail-rtlsdr':   'tool-rtlsdr-btn',
     'rail-calendar':  'tool-calendar-btn',
     'rail-compare':   'tool-compare-btn',
     'rail-cookbook':   'tool-cookbook-btn',

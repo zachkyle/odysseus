@@ -2,12 +2,12 @@
 // SSE event handlers extracted from chat.js handleChatSubmit
 // Handles: ui_control events, background stream management
 
-import uiModule from './ui.js?v=20260916largetoolscroll1';
+import uiModule from './ui.js?v=f280bcecdc';
 import Storage from './storage.js';
-import themeModule from './theme.js?v=20260911organsrain1';
+import themeModule from './theme.js?v=d6a7052066';
 import markdownModule from './markdown.js';
 import sessionModule from './sessions.js';
-import documentModule from './document.js?v=20260916docctx2';
+import documentModule from './document.js?v=10a578e28c';
 
 // Tool approvals are control-plane submits for the current chat. chat.js
 // deliberately leaves the composer untouched, then programmatically clicks the
@@ -162,7 +162,7 @@ export function handleUIControl(uiData) {
       // the 12s active-poll.
       var rsid = uiData.research_session_id || uiData.session_id;
       if (rsid) {
-        import('./research/jobs.js?v=20260910researcherrorpersist1').then(function(mod) {
+        import('./research/jobs.js?v=b4a7d5103e').then(function(mod) {
           var fn = mod.adoptSession || (mod.default && mod.default.adoptSession);
           if (fn) fn(rsid);
         }).catch(function(){});
@@ -176,24 +176,24 @@ export function handleUIControl(uiData) {
     } else if (uiEvent === 'open_panel' || uiData.ui_event === 'open_panel') {
       var panel = uiData.panel;
       if (panel === 'documents') {
-        import('./documentLibrary.js?v=20260911librarybulkdelete1').then(function(mod) {
+        import('./documentLibrary.js?v=3b43db2995').then(function(mod) {
           var fn = mod.openLibrary || (mod.default && mod.default.openLibrary);
           if (fn) fn();
         }).catch(function(){});
       } else if (panel === 'gallery') {
-        import('./gallery.js?v=20260910promptcopy1').then(function(mod) {
+        import('./gallery.js?v=bd728c96ab').then(function(mod) {
           var fn = mod.openGallery || (mod.default && mod.default.openGallery);
           if (fn) fn();
         }).catch(function(){});
       } else if (panel === 'calendar') {
-        import('./calendar.js?v=20260914emailsource11').then(function(mod) {
+        import('./calendar.js?v=2b421f0e51').then(function(mod) {
           var viewFn = mod.openCalendarView || (mod.default && mod.default.openCalendarView);
           var fn = mod.openCalendar || (mod.default && mod.default.openCalendar);
           if (viewFn && (uiData.view || uiData.target_date)) viewFn(uiData.view || 'month', uiData.target_date || '');
           else if (fn) fn();
         }).catch(function(){});
       } else if (panel === 'email') {
-        import('./emailLibrary.js?v=20260915trashmove2').then(function(mod) {
+        import('./emailLibrary.js?v=d2161596d7').then(function(mod) {
           var fn = mod.openEmailLibrary || (mod.default && mod.default.openEmailLibrary);
           if (fn) fn();
         }).catch(function(){});
@@ -208,12 +208,12 @@ export function handleUIControl(uiData) {
           if (fn) fn(uiData.view ? { tab: uiData.view } : undefined);
         }).catch(function(){});
       } else if (panel === 'notes') {
-        import('./notes.js?v=20260911notesselectioncancel1').then(function(mod) {
+        import('./notes.js?v=f63c0ba925').then(function(mod) {
           var fn = mod.openPanel || mod.openNotes || (mod.default && (mod.default.openPanel || mod.default.openNotes));
           if (fn) fn();
         }).catch(function(){});
       } else if (panel === 'theme' || panel === 'themes') {
-        import('./theme.js?v=20260911organsrain1').then(function(mod) {
+        import('./theme.js?v=d6a7052066').then(function(mod) {
           var fn = mod.togglePopup || (mod.default && mod.default.togglePopup);
           var modal = document.getElementById('theme-modal');
           if (modal && modal.classList.contains('hidden') && fn) fn();
@@ -229,12 +229,52 @@ export function handleUIControl(uiData) {
         var ids = { memories: 'tool-memory-btn', skills: 'tool-skills-btn', settings: 'open-settings-btn' };
         var btn = document.getElementById(ids[panel]);
         if (panel === 'settings') {
-          import('./settings.js?v=20260912writingstyle3').then(function(mod) {
+          import('./settings.js?v=4876008f69').then(function(mod) {
             var fn = mod.open || (mod.default && mod.default.open);
             if (fn) fn();
             else if (btn) btn.click();
           }).catch(function(){ if (btn) btn.click(); });
         } else if (btn) btn.click();
+      } else if (panel === 'markets') {
+        import('./markets.js?v=65581cda17').then(function(mod) {
+          var fn = mod.openMarkets;
+          if (fn) fn();
+        }).catch(function(){});
+      } else if (panel === 'palpatine') {
+        import('./palpatine.js?v=5af2b9ff5a').then(function(mod) {
+          var fn = mod.openPalpatine;
+          if (fn) fn();
+        }).catch(function(){});
+      } else if (panel === 'librarian') {
+        import('./librarian.js?v=c4adb43b09').then(function(mod) {
+          var fn = mod.openLibrarian;
+          if (fn) fn();
+        }).catch(function(){});
+      } else if (panel === 'marketing') {
+        import('./marketing.js?v=ee9416e23e').then(function(mod) {
+          var fn = mod.openMarketing;
+          if (fn) fn();
+        }).catch(function(){});
+      } else if (panel === 'cyber-security' || panel === 'cybersecurity') {
+        import('./cyberSecurity.js?v=53c8911af2').then(function(mod) {
+          var fn = mod.openCyberSecurity;
+          if (fn) fn();
+        }).catch(function(){});
+      } else if (panel === 'security-audit' || panel === 'audit') {
+        import('./securityAudit.js?v=fa7b29c288').then(function(mod) {
+          var fn = mod.openSecurityAudit;
+          if (fn) fn();
+        }).catch(function(){});
+      } else if (panel === 'optimize') {
+        import('./optimize.js?v=9551a70850').then(function(mod) {
+          var fn = mod.openOptimize;
+          if (fn) fn();
+        }).catch(function(){});
+      } else if (panel === 'archivist') {
+        import('./archivist.js?v=f2f41ad2ef').then(function(mod) {
+          var fn = mod.openArchivist;
+          if (fn) fn();
+        }).catch(function(){});
       }
 
     } else if (uiEvent === 'open_email_reply' || uiData.ui_event === 'open_email_reply') {
@@ -259,7 +299,7 @@ export function handleUIControl(uiData) {
       } catch (e) {
         console.warn('open_email_reply existing draft update failed:', e);
       }
-        import('./emailInbox.js?v=20260914aireply4').then(function(mod) {
+        import('./emailInbox.js?v=1dffbf9e33').then(function(mod) {
         var fn = mod.openReplyDraft || (mod.default && mod.default.openReplyDraft);
         if (fn) fn(uiData.uid, uiData.folder || 'INBOX', uiData.mode || 'reply', uiData.body || '');
       }).catch(function(e) {

@@ -58,8 +58,6 @@ def _configured_endpoint_kind(url: str) -> Optional[str]:
     target = _normalize_base_for_compare(url)
     if not target:
         return None
-    if "core.database" not in sys.modules:
-        return None
     try:
         from core.database import SessionLocal, ModelEndpoint
         db = SessionLocal()

@@ -114,6 +114,28 @@ DEFAULT_SETTINGS = {
     "research_run_timeout_seconds": 1800,
     "agent_max_tool_calls": 0,
     "agent_max_rounds": 20,  # per-message agent step cap (clamped 1..200)
+    # Maximum number of tool schemas to send to the model per turn.
+    # Limits context bloat and latency. 0 = no limit (all relevant tools).
+    # Recommended: 15-25 for focused tasks; higher for complex multi-domain work.
+    "max_tools_per_turn": 20,
+    # Stdio MCP cold-start timeout (e.g. PowerShell.MCP). Retries preserved.
+    "mcp_stdio_connect_timeout_seconds": 45,
+    # Load-balancer orchestration for large tasks (src/orchestrator.py).
+    "orchestrate_large_tasks": True,        # master switch
+    "orchestrate_threshold_tokens": 12000,  # split tasks estimated above this
+    "max_subtasks": 8,                      # fan-out cap
+    "subtask_budget_fraction": 0.85,        # per-subtask cap vs hard token cap
+    "max_subtask_concurrency": 1,           # 1 = sequential; >1 load-balances
+    "subtask_max_retries": 1,               # retry a failed subtask once
+    "orchestrate_max_split_depth": 2,       # recursive re-splitting bound
+    "orchestrate_plan_with_llm": True,      # LLM-assisted split; safe fallback
+    "orchestrate_tool_overhead_tokens": 6000,
+    "orchestrate_summary_token_cap": 800,   # compact result per subtask
+    "orchestrate_round_growth_tokens": 800,
+    "orchestrate_subtask_max_rounds": 8,
+    "orchestrate_subtask_max_tool_calls": 8,
+    "orchestrate_merge_max_rounds": 6,
+    "orchestrate_merge_max_tool_calls": 6,
     # Soft input-token budget for the agent loop. The DEFAULT value (6000) is the
     # "auto" sentinel: it means "scale the budget to the model's context window"
     # (#1230) — so long-context models aren't capped at 6000. Set ANY OTHER value

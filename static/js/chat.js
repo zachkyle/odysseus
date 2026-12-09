@@ -6,24 +6,24 @@
 // ES6 module — IIFE removed
 
 import Storage from './storage.js';
-import uiModule from './ui.js?v=20260916largetoolscroll1';
+import uiModule from './ui.js?v=f280bcecdc';
 import sessionModule from './sessions.js';
-import chatRenderer, { renderToolIcon } from './chatRenderer.js?v=20260914metricssummary1';
-import chatStream from './chatStream.js?v=20260914pdfstrip1';
+import chatRenderer, { renderToolIcon } from './chatRenderer.js?v=19f8f4c6b8';
+import chatStream from './chatStream.js?v=5c88f94ce2';
 import { addAITTSButton } from './tts-ai.js';
 import markdownModule from './markdown.js';
 import spinnerModule from './spinner.js';
-import presetsModule from './presets.js?v=20260908personaname1';
-import fileHandlerModule from './fileHandler.js?v=20261125livelabels2';
+import presetsModule from './presets.js?v=1bff91896f';
+import fileHandlerModule from './fileHandler.js?v=40b24f6519';
 import searchModule from './search.js';
-import documentModule from './document.js?v=20260916docctx2';
-import * as emailInbox from './emailInbox.js?v=20260914aireply4';
-import codeRunnerModule from './codeRunner.js?v=20260831richtexttools91';
-import slashCommands, { initSlashCommands, isCommand, handleSlashCommand, handleSetupInput, handleSetupWizard, typewriterInto } from './slashCommands.js?v=20260921chatgptusage1';
-import createResearchSynapse from './researchSynapse.js?v=20260910roundlabels2';
+import documentModule from './document.js?v=10a578e28c';
+import * as emailInbox from './emailInbox.js?v=1dffbf9e33';
+import codeRunnerModule from './codeRunner.js?v=d0e89b17ca';
+import slashCommands, { initSlashCommands, isCommand, handleSlashCommand, handleSetupInput, handleSetupWizard, typewriterInto } from './slashCommands.js?v=9cb4286ca4';
+import createResearchSynapse from './researchSynapse.js?v=045fbd000e';
 import { createStreamRenderer } from './streamingRenderer.js';
-import { createTurnRendering, startsContinuationRound } from './turnRendering.js?v=20260910round1stable1';
-import { wireArrowUpRecall, getUserMessagesFromChatHistory } from './composerArrowUpRecall.js?v=20260714promptrecall';
+import { createTurnRendering, startsContinuationRound } from './turnRendering.js?v=770f8b2805';
+import { wireArrowUpRecall, getUserMessagesFromChatHistory } from './composerArrowUpRecall.js?v=b6afa753b6';
 import {
   createIncrementalDisplayProjector,
   createLiveThinkingThrottle,
@@ -36,7 +36,7 @@ import {
   inheritModelRouteState,
 } from './chatModelProvenance.js';
 import { createTerminalStreamError, isRecoverableStreamError } from './chatStreamErrors.js';
-import { loadPanel } from './panels.js?v=20260909movepicklayer1';
+import { loadPanel } from './panels.js?v=e11c139449';
 import { invalidateSettings } from './appConfig.js';
 import { isOsirisTool, buildOsirisViewerHtml, supportsWebgl2 } from './osirisViewer.js';
 import { isOpenSkyPreviewTool, buildOpenSkyPreviewHtml } from './openskyPreviewViewer.js';
@@ -5121,7 +5121,7 @@ import { isOpenSkyPreviewTool, buildOpenSkyPreviewHtml } from './openskyPreviewV
 
               } else if (json.type === 'email_open') {
                 if (_isBg) continue;
-                import('./emailLibrary.js?v=20260915trashmove2').then(mod =>
+                import('./emailLibrary.js?v=d2161596d7').then(mod =>
                   mod.openEmailFromTool(json, () => sessionModule.getCurrentSessionId() === streamSessionId)
                 ).catch(err => uiModule.showToast(`Could not open email: ${err.message}`));
 
@@ -8167,7 +8167,7 @@ import { isOpenSkyPreviewTool, buildOpenSkyPreviewHtml } from './openskyPreviewV
       }
     } catch (e) {
       console.error('open attachment as document failed', e);
-      import('./ui.js?v=20260916largetoolscroll1').then(m => m.showError && m.showError('Could not open attachment')).catch(() => {});
+      import('./ui.js?v=f280bcecdc').then(m => m.showError && m.showError('Could not open attachment')).catch(() => {});
       window.open(url, '_blank');  // fallback so the file is still reachable
     }
   }

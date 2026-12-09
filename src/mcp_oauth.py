@@ -141,7 +141,20 @@ class DbTokenStorage:
         return OAuthToken.model_validate(data) if data else None
 
     async def set_tokens(self, tokens) -> None:
-        self._update("tokens", json.loads(tokens.model_dump_json()))
+        data = json.loads(tokens.model_dump_json())
+        # Preserve the existing refresh token when the server did not rotate it
+        # (OAuth 2.0 allows refresh responses without a new refresh_token).
+        prior = self._load().get("tokens") or {}
+        if not data.get("refresh_token") and prior.get("refresh_token"):
+            data["refresh_token"] = prior["refresh_token"]
+        # Record an absolute expiry so we can proactively refresh on the next
+        # connect. The MCP SDK only tracks expiry for tokens it receives during
+        # this process; it does not set token_expiry_time when loading tokens
+        # from storage, so an expired stored token otherwise looks valid.
+        expires_in = data.get("expires_in")
+        if isinstance(expires_in, (int, float)) and expires_in > 0:
+            data["expires_at"] = time.time() + float(expires_in)
+        self._update("tokens", data)
 
     async def get_client_info(self):
         from mcp.shared.auth import OAuthClientInformationFull
@@ -150,6 +163,113 @@ class DbTokenStorage:
 
     async def set_client_info(self, client_info) -> None:
         self._update("client_info", json.loads(client_info.model_dump_json()))
+
+
+def _origin(url: str) -> str:
+    parts = urlparse(url)
+    return f"{parts.scheme}://{parts.netloc}"
+
+
+async def _discover_token_endpoint(http, server_url: str) -> str:
+    """Find the OAuth token endpoint. RFC 8414 / OIDC discovery, then fallback."""
+    origin = _origin(server_url)
+    candidates = [
+        f"{origin}/.well-known/oauth-authorization-server",
+        f"{origin}/.well-known/openid-configuration",
+    ]
+    for meta_url in candidates:
+        try:
+            resp = await http.get(meta_url)
+            if resp.status_code == 200:
+                meta = resp.json()
+                endpoint = meta.get("token_endpoint")
+                if endpoint:
+                    return str(endpoint)
+        except Exception:
+            continue
+    return f"{origin}/token"
+
+
+async def ensure_fresh_tokens(server_id: str, url: str, storage: Optional["DbTokenStorage"] = None) -> bool:
+    """Proactively refresh a stored OAuth access token before connecting.
+
+    The bundled MCP SDK only attempts a refresh when its in-memory
+    `token_expiry_time` says the token is expired; tokens loaded from storage
+    are treated as valid, so an expired stored access token triggers a full
+    interactive re-authorization instead of a silent refresh. This restores
+    the documented `refresh_token` grant before `build_provider` reads storage.
+
+    Behavior:
+      - No stored tokens / no refresh token / no client info -> no-op.
+      - Stored token not yet expired (absolute `expires_at`, 60s skew) -> no-op.
+      - Refresh success -> persist rotated access + refresh token atomically,
+        stamp `expires_at`. Returns True.
+      - Refresh rejected (e.g. `invalid_grant`, reuse detected, revoked) ->
+        clear the stale `tokens` (keep `client_info`) so the SDK performs a
+        clean interactive authorization instead of retrying a burnt token.
+        Returns False.
+
+    Concurrency: callers connecting the same server should not run this in
+    parallel for the same `server_id`, or two refreshes could race a
+    rotating refresh token (the "reuse detected" class of failure).
+    """
+    storage = storage or DbTokenStorage(server_id)
+    data = storage._load()
+    tokens = data.get("tokens") or {}
+    client_info = data.get("client_info") or {}
+    refresh_token = tokens.get("refresh_token")
+    client_id = client_info.get("client_id")
+    if not refresh_token or not client_id:
+        return False
+
+    expires_at = tokens.get("expires_at")
+    if isinstance(expires_at, (int, float)) and time.time() < float(expires_at) - 60:
+        return False  # current access token still fresh
+
+    token_endpoint = None
+    try:
+        import httpx
+        async with httpx.AsyncClient(timeout=20.0) as http:
+            token_endpoint = await _discover_token_endpoint(http, url)
+            form = {
+                "grant_type": "refresh_token",
+                "refresh_token": refresh_token,
+                "client_id": client_id,
+            }
+            resp = await http.post(
+                token_endpoint,
+                data=form,
+                headers={"Content-Type": "application/x-www-form-urlencoded"},
+            )
+            if resp.status_code == 200:
+                new = resp.json()
+                merged = dict(tokens)
+                merged.update(new)
+                # Keep existing refresh token if server did not rotate it.
+                if not merged.get("refresh_token"):
+                    merged["refresh_token"] = refresh_token
+                expires_in = merged.get("expires_in")
+                if isinstance(expires_in, (int, float)) and expires_in > 0:
+                    merged["expires_at"] = time.time() + float(expires_in)
+                storage._update("tokens", merged)
+                logger.info("MCP OAuth: proactively refreshed token for %s", server_id)
+                return True
+            logger.warning(
+                "MCP OAuth: proactive refresh for %s failed (%s); clearing stale tokens",
+                server_id, resp.status_code,
+            )
+    except Exception as e:
+        logger.warning("MCP OAuth: proactive refresh for %s error: %s", server_id, e)
+        # Network/discovery error: don't clear tokens; fall through to SDK.
+        return False
+
+    # Refresh was rejected -> the stored refresh token is burnt. Clear it so
+    # the SDK starts a clean interactive authorization instead of reusing it.
+    try:
+        storage._update("tokens", {})
+    except Exception:
+        pass
+    return False
 
 
 def build_provider(server_id: str, url: str, on_redirect=None):

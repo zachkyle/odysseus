@@ -1,9 +1,9 @@
 // compare/scoreboard.js — vote history display
 import Storage from '../storage.js';
 import state from './state.js';
-import { VOTES_STORAGE_KEY } from './icons.js?v=20260908compareprompts1';
-import themeModule from '../theme.js?v=20260911organsrain1';
-import uiModule from '../ui.js?v=20260916largetoolscroll1';
+import { VOTES_STORAGE_KEY } from './icons.js?v=c6d5c953bb';
+import themeModule from '../theme.js?v=d6a7052066';
+import uiModule from '../ui.js?v=f280bcecdc';
 
 const escapeHtml = uiModule.esc;
 

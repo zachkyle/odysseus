@@ -2,6 +2,8 @@
 // Sidebar Layout — icon rail, hamburger cycling, mobile backdrop & swipe
 // ============================================
 
+import { executeToolAction } from './tool-actions.js';
+
 let _syncRailSideFn = null;
 
 /**
@@ -281,8 +283,707 @@ export function initSidebarLayout(Storage, opts) {
         section.scrollIntoView({ behavior: 'smooth', block: 'start' });
         section.classList.remove('collapsed');
       }
+      // C-Suite: auto-generate analysis for most recent chat request
+      if (btn.id === 'rail-c-suite') {
+        // Prevent double-clicks while processing
+        if (btn.dataset.processing === '1') return;
+        btn.dataset.processing = '1';
+        btn.classList.add('processing');
+        btn.title = 'C-Suite (processing...)';
+        const statusEl = document.getElementById('c-suite-status');
+        if (statusEl) { statusEl.style.display = 'inline-block'; statusEl.textContent = 'Processing…'; }
+
+        // Try to get the most recent user message from chat history
+        let lastUserMessage = '';
+        try {
+          const sessionModule = window.sessionModule;
+          if (sessionModule && sessionModule.getSessions) {
+            const sessions = sessionModule.getSessions();
+            if (sessions && sessions.length > 0) {
+              const currentSession = sessions[sessions.length - 1];
+              if (currentSession && currentSession.messages) {
+                const userMessages = currentSession.messages.filter(m => m.role === 'user');
+                if (userMessages && userMessages.length > 0) {
+                  lastUserMessage = userMessages[userMessages.length - 1].content || '';
+                }
+              }
+            }
+          }
+        } catch (_) {}
+
+        // Fallback: try to get from DOM
+        if (!lastUserMessage) {
+          try {
+            const userMsgs = document.querySelectorAll('.chat-message.user .content, .message.user .content, .user-message .message-content');
+            if (userMsgs.length > 0) {
+              lastUserMessage = userMsgs[userMsgs.length - 1].textContent || '';
+            }
+          } catch (_) {}
+        }
+
+        const msgInput = document.getElementById('message');
+        if (msgInput) {
+          const query = lastUserMessage
+            ? 'C-Suite analyze ' + lastUserMessage.substring(0, 200).replace(/\s+/g, ' ').trim()
+            : 'C-Suite analyze the most recent conversation and provide a consolidated multi-agent report';
+          msgInput.value = query;
+          msgInput.focus();
+          msgInput.dispatchEvent(new Event('input', { bubbles: true }));
+
+          // Auto-submit the message
+          const sendBtn = document.querySelector('.send-btn') || document.getElementById('send-btn');
+          if (sendBtn && !sendBtn.disabled) {
+            setTimeout(() => {
+              sendBtn.click();
+            }, 100);
+          } else {
+            // Fallback: dispatch Enter key
+            setTimeout(() => {
+              const enterEvent = new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true });
+              msgInput.dispatchEvent(enterEvent);
+            }, 100);
+          }
+        }
+
+        // Reset button state when chat streaming finishes (or after timeout)
+        const resetCSuite = () => {
+          btn.dataset.processing = '0';
+          btn.classList.remove('processing');
+          btn.title = 'C-Suite';
+          const statusEl2 = document.getElementById('c-suite-status');
+          if (statusEl2) { statusEl2.style.display = 'none'; statusEl2.textContent = 'Processing…'; }
+        };
+        let checks = 0;
+        const maxChecks = 120; // ~60s
+        const poll = setInterval(() => {
+          checks++;
+          const sendBtn = document.querySelector('.send-btn');
+          const mode = sendBtn ? (sendBtn.dataset.mode || '') : '';
+          const isStreaming = mode === 'streaming' || mode === 'stop';
+          // Wait until we see streaming start, then wait for it to end
+          if (checks > 10 && !isStreaming) { clearInterval(poll); resetCSuite(); return; }
+          if (checks >= maxChecks) { clearInterval(poll); resetCSuite(); }
+        }, 500);
+      }
     });
   }
+
+  // DISABLED: All legacy tool handlers (Hedge-Fund through Archivist) replaced by tool-actions.js system
+  if (false) {
+  // ── Hedge-Fund Analysis (Bloomberg/Morningstar style) ──
+  const toolHedgeFund = document.getElementById('tool-hedge-fund-btn');
+  if (toolHedgeFund && !toolHedgeFund._wired) {
+    toolHedgeFund._wired = true;
+    toolHedgeFund.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (toolHedgeFund.dataset.processing === '1') return;
+
+      // ── Clarifying questions before any calculation ──
+      const answer = prompt(
+        'Hedge-Fund Analysis\n\n' +
+        'What would you like me to analyze?\n\n' +
+        '• Ticker symbol (e.g., AAPL, TSLA, NVDA)\n' +
+        '• Company name (e.g., Apple, Tesla)\n' +
+        '• Industry/sector (e.g., semiconductor, biotech, banking)\n' +
+        '• Investment fund (e.g., ARKK, Vanguard 500)\n\n' +
+        'Leave blank to cancel.'
+      );
+
+      if (!answer || answer.trim() === '') {
+        // User cancelled or left blank — no processing, no calculation
+        return;
+      }
+
+      const target = answer.trim();
+
+      toolHedgeFund.dataset.processing = '1';
+      toolHedgeFund.classList.add('processing');
+      const statusEl = document.getElementById('tool-hedge-fund-btn-status');
+      if (statusEl) { statusEl.style.display = 'inline-block'; statusEl.textContent = 'Processing…'; }
+
+      const msgInput = document.getElementById('message');
+      if (msgInput) {
+        const query = 'Hedge-Fund analyze ' + target + ' - provide Bloomberg Terminal style financial analysis using standard financial models: WACC (Weighted Average Cost of Capital), FCF (Free Cash Flow), DCF (Discounted Cash Flow) valuation, comparable company analysis, and precedent transactions. Include: company/fund overview, financial health metrics (P/E, debt/equity, ROE, profit margins, cash flow, EV/EBITDA), WACC calculation, FCF projection, DCF intrinsic value estimate, peer comparison against sector, investment thesis, risk factors, and stock price trend prediction (upward/downward) with confidence score. Also analyze the company\'s latest 10-K SEC filing (risk factors, MD&A, segment reporting, contingent liabilities, auditor comments) and trending stock price (technical indicators, moving averages, RSI, volume trends, momentum). Build a predictive model combining fundamental DCF valuation with technical trend signals to forecast stock price direction (upward/downward/neutral) over 3-12 months with confidence intervals. Explain all results in simple terms and walk through your analysis step by step, showing how each financial model, 10-K finding, and technical indicator was applied.';
+        msgInput.value = query;
+        msgInput.focus();
+        msgInput.dispatchEvent(new Event('input', { bubbles: true }));
+        const sendBtn = document.querySelector('.send-btn') || document.getElementById('send-btn');
+        if (sendBtn && !sendBtn.disabled) {
+          setTimeout(() => sendBtn.click(), 100);
+        } else {
+          setTimeout(() => {
+            const enterEvent = new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true });
+            msgInput.dispatchEvent(enterEvent);
+          }, 100);
+        }
+      }
+
+      const resetHedgeFund = () => {
+        toolHedgeFund.dataset.processing = '0';
+        toolHedgeFund.classList.remove('processing');
+        if (statusEl) { statusEl.style.display = 'none'; statusEl.textContent = 'Processing…'; }
+      };
+      let hfChecks = 0;
+      const hfMaxChecks = 120;
+      const hfPoll = setInterval(() => {
+        hfChecks++;
+        const sendBtn = document.querySelector('.send-btn');
+        const mode = sendBtn ? (sendBtn.dataset.mode || '') : '';
+        const isStreaming = mode === 'streaming' || mode === 'stop';
+        if (hfChecks > 10 && !isStreaming) { clearInterval(hfPoll); resetHedgeFund(); return; }
+        if (hfChecks >= hfMaxChecks) { clearInterval(hfPoll); resetHedgeFund(); }
+      }, 500);
+    });
+  }
+  } // end if(false) Hedge-Fund
+
+  // ── Daily Hedge-Fund Report ──
+  // DISABLED: Replaced by tool-actions.js system
+  if (false) {
+  const toolDailyReport = document.getElementById('tool-daily-report-btn');
+  if (toolDailyReport && !toolDailyReport._wired) {
+    toolDailyReport._wired = true;
+    toolDailyReport.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (toolDailyReport.dataset.processing === '1') return;
+      toolDailyReport.dataset.processing = '1';
+      toolDailyReport.classList.add('processing');
+      const statusEl = document.getElementById('tool-daily-report-btn-status');
+      if (statusEl) { statusEl.style.display = 'inline-block'; statusEl.textContent = 'Processing…'; }
+
+      const msgInput = document.getElementById('message');
+      if (msgInput) {
+        const query = 'Hedge-Fund daily report - show the latest daily analysis report including predictions, actual results, error tracking, model weight adjustments, and tomorrow\'s agentic stock picks. Use the hedge-fund-daily skill to review S&P500, NASDAQ, and Russell companies.';
+        msgInput.value = query;
+        msgInput.focus();
+        msgInput.dispatchEvent(new Event('input', { bubbles: true }));
+        const sendBtn = document.querySelector('.send-btn') || document.getElementById('send-btn');
+        if (sendBtn && !sendBtn.disabled) {
+          setTimeout(() => sendBtn.click(), 100);
+        } else {
+          setTimeout(() => {
+            const enterEvent = new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true });
+            msgInput.dispatchEvent(enterEvent);
+          }, 100);
+        }
+      }
+
+      const resetDailyReport = () => {
+        toolDailyReport.dataset.processing = '0';
+        toolDailyReport.classList.remove('processing');
+        if (statusEl) { statusEl.style.display = 'none'; statusEl.textContent = 'Processing…'; }
+      };
+      let drChecks = 0;
+      const drMaxChecks = 120;
+      const drPoll = setInterval(() => {
+        drChecks++;
+        const sendBtn = document.querySelector('.send-btn');
+        const mode = sendBtn ? (sendBtn.dataset.mode || '') : '';
+        const isStreaming = mode === 'streaming' || mode === 'stop';
+        if (drChecks > 10 && !isStreaming) { clearInterval(drPoll); resetDailyReport(); return; }
+        if (drChecks >= drMaxChecks) { clearInterval(drPoll); resetDailyReport(); }
+      }, 500);
+    });
+  }
+
+  // ── Markets Tile ──
+  const toolMarkets = document.getElementById('tool-markets-btn');
+  if (toolMarkets && !toolMarkets._wired) {
+    toolMarkets._wired = true;
+    toolMarkets.addEventListener('click', async (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (toolMarkets.dataset.processing === '1') return;
+      toolMarkets.dataset.processing = '1';
+      toolMarkets.classList.add('processing');
+      const statusEl = document.getElementById('tool-markets-btn-status');
+      if (statusEl) { statusEl.style.display = 'inline-block'; statusEl.textContent = 'Processing…'; }
+
+      // Open Markets panel directly
+      try {
+        const mod = await import('./markets.js?v=65581cda17');
+        if (mod.openMarkets) mod.openMarkets();
+      } catch (err) {
+        console.error('Markets open failed:', err);
+      } finally {
+        setTimeout(() => {
+          toolMarkets.dataset.processing = '0';
+          toolMarkets.classList.remove('processing');
+          if (statusEl) { statusEl.style.display = 'none'; statusEl.textContent = 'Processing…'; }
+        }, 1000);
+      }
+    });
+  }
+
+  // ── Crypto Top 10 ──
+  const toolCrypto = document.getElementById('tool-crypto-btn');
+  if (toolCrypto && !toolCrypto._wired) {
+    toolCrypto._wired = true;
+    toolCrypto.addEventListener('click', async (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (toolCrypto.dataset.processing === '1') return;
+      toolCrypto.dataset.processing = '1';
+      toolCrypto.classList.add('processing');
+      const statusEl = document.getElementById('tool-crypto-btn-status');
+      if (statusEl) { statusEl.style.display = 'inline-block'; statusEl.textContent = 'Processing…'; }
+
+      // Open Crypto panel directly
+      try {
+        const mod = await import('./crypto.js?v=4d99e108a8');
+        if (mod.openCrypto) mod.openCrypto();
+      } catch (err) {
+        console.error('Crypto open failed:', err);
+      } finally {
+        setTimeout(() => {
+          toolCrypto.dataset.processing = '0';
+          toolCrypto.classList.remove('processing');
+          if (statusEl) { statusEl.style.display = 'none'; statusEl.textContent = 'Processing…'; }
+        }, 1000);
+      }
+    });
+  }
+
+  // ── Palpatine OSINT & Cyber Security ──
+  const toolPalpatine = document.getElementById('tool-palpatine-btn');
+  if (toolPalpatine && !toolPalpatine._wired) {
+    toolPalpatine._wired = true;
+    toolPalpatine.addEventListener('click', async (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (toolPalpatine.dataset.processing === '1') return;
+      toolPalpatine.dataset.processing = '1';
+      toolPalpatine.classList.add('processing');
+      const statusEl = document.getElementById('tool-palpatine-btn-status');
+      if (statusEl) { statusEl.style.display = 'inline-block'; statusEl.textContent = 'Processing…'; }
+
+      // Extract personal information from chat context
+      let chatContext = '';
+      let previouslySent = '';
+      const msgInput = document.getElementById('message');
+      const typedInChatBox = msgInput && msgInput.value.trim() ? msgInput.value.trim() : '';
+      try {
+        // Prioritize whatever is currently typed in the chat box
+        if (typedInChatBox) {
+          chatContext = typedInChatBox;
+        }
+        // No message in chat box to send → default to the previously sent message
+        if (!chatContext) {
+          try {
+            const { getLastUserMessageFromChatHistory } = await import('./composerArrowUpRecall.js');
+            const last = getLastUserMessageFromChatHistory();
+            if (last) { previouslySent = last; chatContext = last; }
+          } catch (_) {}
+        }
+        // Fallback: real Odysseus chat structure (#chat-history .msg-user .body, data-raw)
+        if (!chatContext) {
+          const chatBox = document.getElementById('chat-history');
+          const users = chatBox ? chatBox.querySelectorAll('.msg-user') : document.querySelectorAll('.msg-user');
+          if (users.length > 0) {
+            const msg = users[users.length - 1];
+            const bodyEl = msg.querySelector('.body');
+            const raw = (msg.dataset && msg.dataset.raw) || (bodyEl ? bodyEl.textContent : '') || '';
+            if (raw) { previouslySent = raw; chatContext = raw; }
+          }
+        }
+      } catch (_) {}
+
+      // SEND the chat-box message AND start OSINT
+      if (typedInChatBox) {
+        const sendBtn = document.querySelector('.send-btn') || document.getElementById('send-btn');
+        if (sendBtn && !sendBtn.disabled) {
+          setTimeout(() => sendBtn.click(), 0);
+        } else if (msgInput) {
+          setTimeout(() => {
+            const enterEvent = new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true });
+            msgInput.dispatchEvent(enterEvent);
+          }, 0);
+        }
+      }
+
+      try {
+        const mod = await import('./palpatine.js?v=5af2b9ff5a');
+        if (mod.openPalpatine) mod.openPalpatine(chatContext);
+      } catch (err) {
+        console.error('Palpatine open failed:', err);
+      } finally {
+        setTimeout(() => {
+          toolPalpatine.dataset.processing = '0';
+          toolPalpatine.classList.remove('processing');
+          if (statusEl) { statusEl.style.display = 'none'; statusEl.textContent = 'Processing…'; }
+        }, 1000);
+      }
+    });
+  }
+
+  // ── Librarian — credible public-database sources only ──
+  const toolLibrarian = document.getElementById('tool-librarian-btn');
+  if (toolLibrarian && !toolLibrarian._wired) {
+    toolLibrarian._wired = true;
+    toolLibrarian.addEventListener('click', async (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (toolLibrarian.dataset.processing === '1') return;
+      toolLibrarian.dataset.processing = '1';
+      toolLibrarian.classList.add('processing');
+      const statusEl = document.getElementById('tool-librarian-btn-status');
+      if (statusEl) { statusEl.style.display = 'inline-block'; statusEl.textContent = 'Processing…'; }
+
+      // Extract chat term; no message in chat box to send → default to previously sent message
+      let chatContext = '';
+      const msgInput = document.getElementById('message');
+      const typed = msgInput && msgInput.value.trim() ? msgInput.value.trim() : '';
+      if (typed) chatContext = typed;
+      if (!chatContext) {
+        try {
+          const { getLastUserMessageFromChatHistory } = await import('./composerArrowUpRecall.js');
+          const last = getLastUserMessageFromChatHistory();
+          if (last) chatContext = last; // previously sent message
+        } catch (_) {}
+      }
+
+      // SEND the chat-box message in chat AND start credible-source search
+      if (typed) {
+        const sendBtn = document.querySelector('.send-btn') || document.getElementById('send-btn');
+        if (sendBtn && !sendBtn.disabled) {
+          setTimeout(() => sendBtn.click(), 0);
+        } else if (msgInput) {
+          setTimeout(() => {
+            const enterEvent = new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true });
+            msgInput.dispatchEvent(enterEvent);
+          }, 0);
+        }
+      }
+
+      try {
+        const mod = await import('./librarian.js?v=c4adb43b09');
+        if (mod.openLibrarian) mod.openLibrarian(chatContext);
+      } catch (err) {
+        console.error('Librarian open failed:', err);
+      } finally {
+        setTimeout(() => {
+          toolLibrarian.dataset.processing = '0';
+          toolLibrarian.classList.remove('processing');
+          if (statusEl) { statusEl.style.display = 'none'; statusEl.textContent = 'Processing…'; }
+        }, 1000);
+      }
+    });
+  }
+
+  // ── Marketing hub ──
+  const toolMarketing = document.getElementById('tool-marketing-btn');
+  if (toolMarketing && !toolMarketing._wired) {
+    toolMarketing._wired = true;
+    toolMarketing.addEventListener('click', async (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (toolMarketing.dataset.processing === '1') return;
+      toolMarketing.dataset.processing = '1';
+      toolMarketing.classList.add('processing');
+      const statusEl = document.getElementById('tool-marketing-btn-status');
+      if (statusEl) { statusEl.style.display = 'inline-block'; statusEl.textContent = 'Processing…'; }
+      try {
+        const mod = await import('./marketing.js?v=ee9416e23e');
+        if (mod.openMarketing) mod.openMarketing();
+      } catch (err) { console.error('Marketing open failed:', err); }
+      finally { setTimeout(() => { toolMarketing.dataset.processing = '0'; toolMarketing.classList.remove('processing'); if (statusEl) { statusEl.style.display = 'none'; statusEl.textContent = 'Processing…'; } }, 1000); }
+    });
+  }
+
+  // ── Cyber Security ──
+  const toolCyber = document.getElementById('tool-cybersecurity-btn');
+  if (toolCyber && !toolCyber._wired) {
+    toolCyber._wired = true;
+    toolCyber.addEventListener('click', async (e) => {
+      e.preventDefault(); e.stopPropagation();
+      if (toolCyber.dataset.processing === '1') return;
+      toolCyber.dataset.processing = '1'; toolCyber.classList.add('processing');
+      const statusEl = document.getElementById('tool-cybersecurity-btn-status');
+      if (statusEl) { statusEl.style.display = 'inline-block'; statusEl.textContent = 'Processing…'; }
+      try { const mod = await import('./cyberSecurity.js?v=53c8911af2'); if (mod.openCyberSecurity) mod.openCyberSecurity(); }
+      catch (err) { console.error('Cyber Security open failed:', err); }
+      finally { setTimeout(() => { toolCyber.dataset.processing = '0'; toolCyber.classList.remove('processing'); if (statusEl) { statusEl.style.display = 'none'; statusEl.textContent = 'Processing…'; } }, 1000); }
+    });
+  }
+
+  // ── Security Audit ──
+  const toolAudit = document.getElementById('tool-security-audit-btn');
+  if (toolAudit && !toolAudit._wired) {
+    toolAudit._wired = true;
+    toolAudit.addEventListener('click', async (e) => {
+      e.preventDefault(); e.stopPropagation();
+      if (toolAudit.dataset.processing === '1') return;
+      toolAudit.dataset.processing = '1'; toolAudit.classList.add('processing');
+      const statusEl = document.getElementById('tool-security-audit-btn-status');
+      if (statusEl) { statusEl.style.display = 'inline-block'; statusEl.textContent = 'Processing…'; }
+      try { const mod = await import('./securityAudit.js?v=fa7b29c288'); if (mod.openSecurityAudit) mod.openSecurityAudit(); }
+      catch (err) { console.error('Security Audit open failed:', err); }
+      finally { setTimeout(() => { toolAudit.dataset.processing = '0'; toolAudit.classList.remove('processing'); if (statusEl) { statusEl.style.display = 'none'; statusEl.textContent = 'Processing…'; } }, 1000); }
+    });
+  }
+
+  // ── Optimize ──
+  const toolOptimize = document.getElementById('tool-optimize-btn');
+  if (toolOptimize && !toolOptimize._wired) {
+    toolOptimize._wired = true;
+    toolOptimize.addEventListener('click', async (e) => {
+      e.preventDefault(); e.stopPropagation();
+      if (toolOptimize.dataset.processing === '1') return;
+      toolOptimize.dataset.processing = '1'; toolOptimize.classList.add('processing');
+      const statusEl = document.getElementById('tool-optimize-btn-status');
+      if (statusEl) { statusEl.style.display = 'inline-block'; statusEl.textContent = 'Processing…'; }
+      try { const mod = await import('./optimize.js?v=9551a70850'); if (mod.openOptimize) mod.openOptimize(); }
+      catch (err) { console.error('Optimize open failed:', err); }
+      finally { setTimeout(() => { toolOptimize.dataset.processing = '0'; toolOptimize.classList.remove('processing'); if (statusEl) { statusEl.style.display = 'none'; statusEl.textContent = 'Processing…'; } }, 1000); }
+    });
+  }
+
+  // ── Archivist ──
+  const toolArchivist = document.getElementById('tool-archivist-btn');
+  if (toolArchivist && !toolArchivist._wired) {
+    toolArchivist._wired = true;
+    toolArchivist.addEventListener('click', async (e) => {
+      e.preventDefault(); e.stopPropagation();
+      if (toolArchivist.dataset.processing === '1') return;
+      toolArchivist.dataset.processing = '1'; toolArchivist.classList.add('processing');
+      const statusEl = document.getElementById('tool-archivist-btn-status');
+      if (statusEl) { statusEl.style.display = 'inline-block'; statusEl.textContent = 'Processing…'; }
+      try { const mod = await import('./archivist.js?v=f2f41ad2ef'); if (mod.openArchivist) mod.openArchivist(); }
+      catch (err) { console.error('Archivist open failed:', err); }
+      finally { setTimeout(() => { toolArchivist.dataset.processing = '0'; toolArchivist.classList.remove('processing'); if (statusEl) { statusEl.style.display = 'none'; statusEl.textContent = 'Processing…'; } }, 1000); }
+    });
+  }
+  } // end if(false) legacy tool handlers
+
+  // Approval + global throbber
+  try { import('./approvalThrobber.js?v=6c53d77447'); } catch (_) {}
+
+  // Refresh Odysseus completely
+  
+
+// ── Tool processing state system ──
+function setToolProcessing(btnId, isProcessing) {
+  const btn = document.getElementById(btnId);
+  if (!btn) return;
+  const statusEl = document.getElementById(btnId + '-status');
+  if (isProcessing) {
+    btn.dataset.processingTool = '1';
+    btn.classList.add('processing-tool');
+    if (statusEl) { statusEl.style.display = 'inline-block'; statusEl.textContent = 'Processing…'; }
+  } else {
+    btn.dataset.processingTool = '0';
+    btn.classList.remove('processing-tool');
+    if (statusEl) { statusEl.style.display = 'none'; statusEl.textContent = 'Processing…'; }
+  }
+}
+
+// Clear all tool processing states
+function clearAllToolProcessing() {
+  document.querySelectorAll('.list-item.processing-tool').forEach(btn => {
+    setToolProcessing(btn.id, false);
+  });
+}
+
+if (document.getElementById('tool-refresh-btn')) {
+    document.getElementById('tool-refresh-btn').addEventListener('click', (e) => {
+      e.stopPropagation();
+      window.location.reload();
+    });
+  }
+
+  // ── Workspace dropdown (Tools sidebar) ──
+  // Row stays labelled "/workspace"; the menu switches the agent workspace
+  // between the internal tools tree and the external projects tree.
+  const toolWorkspace = document.getElementById('tool-workspace-btn');
+  if (toolWorkspace && !toolWorkspace._wired) {
+    toolWorkspace._wired = true;
+    const wsMenu = document.getElementById('workspace-dropdown-menu');
+    const wsItems = Array.from(toolWorkspace.querySelectorAll('.workspace-dropdown-item'));
+
+    // Portal the menu to <body>. Inside the sidebar it would be clipped by
+    // .sidebar-inner's scroll box and by .sidebar's backdrop-filter (which
+    // makes position:fixed relative to the sidebar, not the viewport).
+    if (wsMenu && wsMenu.parentElement !== document.body) {
+      document.body.appendChild(wsMenu);
+    }
+
+    // Global popup dismissal (app.js closeAllPopups) removes `.open` from the
+    // menu directly; keep the row's arrow/state in step with it.
+    if (wsMenu && typeof MutationObserver !== 'undefined') {
+      new MutationObserver(() => {
+        const on = wsMenu.classList.contains('open');
+        if (on !== toolWorkspace.classList.contains('open')) {
+          toolWorkspace.classList.toggle('open', on);
+        }
+      }).observe(wsMenu, { attributes: true, attributeFilter: ['class'] });
+    }
+
+    const setWsMenuOpen = (open) => {
+      toolWorkspace.classList.toggle('open', !!open);
+      if (wsMenu) {
+        wsMenu.classList.toggle('open', !!open);
+        wsMenu.setAttribute('aria-hidden', open ? 'false' : 'true');
+      }
+    };
+
+    // Position the fixed menu next to the row; flip above it when the
+    // viewport has no room below (the row sits near the sidebar bottom).
+    const placeWsMenu = () => {
+      if (!wsMenu) return;
+      const r = toolWorkspace.getBoundingClientRect();
+      const h = wsMenu.offsetHeight || 0;
+      const w = wsMenu.offsetWidth || 0;
+      const openUp = (window.innerHeight - r.bottom) < (h + 12);
+      wsMenu.style.left = Math.max(8, Math.min(r.left, window.innerWidth - w - 8)) + 'px';
+      wsMenu.style.top = (openUp ? (r.top - h - 4) : (r.bottom + 4)) + 'px';
+    };
+
+    const syncWsMenuActive = (currentPath) => {
+      const cur = String(currentPath || '').replace(/[\\/]+$/, '');
+      wsItems.forEach((item) => {
+        const p = String(item.dataset.path || '').replace(/[\\/]+$/, '');
+        item.classList.toggle('active', !!cur && p === cur);
+      });
+    };
+
+    // Row click toggles the menu; it must not act like a nav row.
+    toolWorkspace.addEventListener('click', (e) => {
+      if (e.target.closest('.workspace-dropdown-item')) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const willOpen = !toolWorkspace.classList.contains('open');
+      setWsMenuOpen(willOpen);
+      if (!willOpen) return;
+      placeWsMenu();
+      import('./workspace.js').then((mod) => {
+        try { syncWsMenuActive(mod.getWorkspace ? mod.getWorkspace() : ''); } catch (_) {}
+      }).catch(() => {});
+    });
+
+    wsItems.forEach((item) => {
+      item.addEventListener('click', async (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const path = item.dataset.path;
+        if (!path) return;
+        try {
+          const mod = await import('./workspace.js');
+          // Validate server-side so the pill never shows a folder the
+          // backend will refuse to bind.
+          const res = mod.vetAndSetWorkspace ? await mod.vetAndSetWorkspace(path) : { ok: false };
+          if (res && res.ok) {
+            syncWsMenuActive(res.path || path);
+            if (window.uiModule && window.uiModule.showToast) {
+              window.uiModule.showToast('Workspace: ' + (res.path || path));
+            }
+          } else if (window.uiModule && window.uiModule.showError) {
+            window.uiModule.showError('Cannot use workspace: ' + path);
+          } else {
+            console.error('Workspace switch rejected:', path);
+          }
+        } catch (err) {
+          console.error('Workspace switch failed:', err);
+        } finally {
+          setWsMenuOpen(false);
+        }
+      });
+    });
+
+    // Close on outside click or Escape.
+    document.addEventListener('click', (e) => {
+      if (!toolWorkspace.classList.contains('open')) return;
+      if (!e.target.closest('#tool-workspace-btn')) setWsMenuOpen(false);
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && toolWorkspace.classList.contains('open')) setWsMenuOpen(false);
+    });
+    window.addEventListener('resize', () => {
+      if (toolWorkspace.classList.contains('open')) placeWsMenu();
+    });
+  }
+
+  // ── Tool processing handlers for all Tools menu buttons ──
+  const toolButtonIds = [
+    'tool-jarvis-btn', 'tool-crypto-btn', 'tool-phone-btn', 'tool-myyt-btn', 'tool-rtlsdr-btn',
+    'tool-calendar-btn', 'tool-compare-btn', 'tool-cookbook-btn',
+    'tool-research-btn', 'tool-gallery-btn', 'tool-library-btn',
+    'tool-memory-btn', 'tool-notes-btn', 'tool-skills-btn', 'tool-tasks-btn',
+    'tool-theme-btn'
+  ];
+
+  toolButtonIds.forEach(btnId => {
+    const btn = document.getElementById(btnId);
+    if (btn && !btn._toolProcessingWired) {
+      btn._toolProcessingWired = true;
+      btn.addEventListener('click', (e) => {
+        setToolProcessing(btnId, true);
+        // Clear processing after 5 seconds as safety net
+        setTimeout(() => setToolProcessing(btnId, false), 5000);
+      });
+    }
+  });
+
+  // C-Suite in sidebar tools list - DISABLED: Replaced by tool-actions.js system
+  if (false) {
+  const toolCSuite = document.getElementById('tool-c-suite');
+  if (toolCSuite && !toolCSuite._wired) {
+    toolCSuite._wired = true;
+    toolCSuite.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (toolCSuite.dataset.processing === '1') return;
+      toolCSuite.dataset.processing = '1';
+      toolCSuite.classList.add('processing');
+      const statusEl = document.getElementById('c-suite-status');
+      if (statusEl) { statusEl.style.display = 'inline-block'; statusEl.textContent = 'Processing…'; }
+
+      let lastUserMessage = '';
+      try {
+        const userMsgs = document.querySelectorAll('.chat-message.user .content, .message.user .content, .user-message .message-content');
+        if (userMsgs.length > 0) {
+          lastUserMessage = userMsgs[userMsgs.length - 1].textContent || '';
+        }
+      } catch (_) {}
+
+      const msgInput = document.getElementById('message');
+      if (msgInput) {
+        const query = lastUserMessage
+          ? 'C-Suite analyze ' + lastUserMessage.substring(0, 200).replace(/\s+/g, ' ').trim()
+          : 'C-Suite analyze the most recent conversation and provide a consolidated multi-agent report';
+        msgInput.value = query;
+        msgInput.focus();
+        msgInput.dispatchEvent(new Event('input', { bubbles: true }));
+        const sendBtn = document.querySelector('.send-btn') || document.getElementById('send-btn');
+        if (sendBtn && !sendBtn.disabled) {
+          setTimeout(() => sendBtn.click(), 100);
+        } else {
+          setTimeout(() => {
+            const enterEvent = new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true });
+            msgInput.dispatchEvent(enterEvent);
+          }, 100);
+        }
+      }
+
+      const resetCSuite = () => {
+        toolCSuite.dataset.processing = '0';
+        toolCSuite.classList.remove('processing');
+        if (statusEl) { statusEl.style.display = 'none'; statusEl.textContent = 'Processing…'; }
+      };
+      let checks = 0;
+      const maxChecks = 120;
+      const poll = setInterval(() => {
+        checks++;
+        const sendBtn = document.querySelector('.send-btn');
+        const mode = sendBtn ? (sendBtn.dataset.mode || '') : '';
+        const isStreaming = mode === 'streaming' || mode === 'stop';
+        if (checks > 10 && !isStreaming) { clearInterval(poll); resetCSuite(); return; }
+        if (checks >= maxChecks) { clearInterval(poll); resetCSuite(); }
+      }, 500);
+    });
+  }
+  } // end if(false) C-Suite
 
   // Auto-collapse sidebar when window gets small or chat area is squeezed
   const AUTO_COLLAPSE_WIDTH = 700;
@@ -554,6 +1255,9 @@ export function initSidebarLayout(Storage, opts) {
     _modalObs.observe(document.body, { subtree: true, attributes: true, attributeFilter: ['class'] });
   }
 
+  // Initialize tool action buttons (two actions per tool)
+  initToolActions();
+
   // (Mobile swipe-to-open-sidebar is wired at MODULE scope — see
   // _initChatSwipeToOpenSidebar() at the bottom of this file — so it attaches
   // independently of this init function completing.)
@@ -650,4 +1354,66 @@ if (document.readyState === 'loading') {
   document.addEventListener('DOMContentLoaded', _initChatSwipeToOpenSidebar);
 } else {
   _initChatSwipeToOpenSidebar();
+}
+
+/**
+ * Initialize tool action buttons - two actions per tool with skill injection
+ */
+function initToolActions() {
+  const toolItems = document.querySelectorAll('.tool-action-item[data-tool-id]');
+  
+  toolItems.forEach(item => {
+    const toolId = item.dataset.toolId;
+    const actionButtons = item.querySelectorAll('.tool-action-btn');
+    
+    actionButtons.forEach(btn => {
+      if (btn._wired) return;
+      btn._wired = true;
+      
+      btn.addEventListener('click', async (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        
+        const actionType = btn.dataset.action;
+        const itemEl = btn.closest('.tool-action-item');
+        
+        if (itemEl?.dataset.processing === '1') return;
+        
+        // Set processing state on parent item
+        if (itemEl) {
+          itemEl.dataset.processing = '1';
+          itemEl.classList.add('processing');
+          const statusEl = document.getElementById(toolId + '-status') || document.getElementById(toolId.replace('tool-', 'tool-') + '-btn-status');
+          if (statusEl) { statusEl.style.display = 'inline-block'; statusEl.textContent = 'Processing…'; }
+        }
+        
+        try {
+          await executeToolAction(toolId, actionType);
+        } catch (err) {
+          console.error('Tool action failed:', err);
+        }
+        
+        // Reset processing state (handled by executeToolAction's polling)
+      });
+    });
+  });
+  
+  // Also handle click on the main tool item (for backward compatibility - primary action)
+  toolItems.forEach(item => {
+    if (item._mainWired) return;
+    item._mainWired = true;
+    
+    item.addEventListener('click', (e) => {
+      // Don't trigger if clicking on action buttons or dropdown
+      if (e.target.closest('.tool-actions-dropdown') || e.target.closest('.workspace-dropdown-menu')) {
+        return;
+      }
+      
+      const toolId = item.dataset.toolId;
+      if (item.dataset.processing === '1') return;
+      
+      // Default to primary action
+      executeToolAction(toolId, 'primary');
+    });
+  });
 }

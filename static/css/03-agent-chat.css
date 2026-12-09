@@ -3296,3 +3296,89 @@ details a:hover {
 .agent-tool-output.opensky-raw-output summary:hover {
   background: color-mix(in srgb, var(--fg) 11%, transparent);
 }
+
+/* ===== Tool Action Buttons ===== */
+.tool-action-item {
+  position: relative;
+}
+
+.tool-action-item:hover .tool-actions-dropdown {
+  opacity: 1;
+  visibility: visible;
+  transform: translateX(0);
+  pointer-events: auto;
+}
+
+.tool-actions-dropdown {
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  transform: translateX(10px) translateY(-50%);
+  display: flex;
+  gap: 4px;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: all 0.2s ease;
+  z-index: 10;
+}
+
+.tool-action-btn {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+  background: color-mix(in srgb, var(--fg) 8%, transparent);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  cursor: pointer;
+  color: var(--fg);
+  font-size: 11px;
+  line-height: 1;
+  white-space: nowrap;
+  transition: all 0.15s ease;
+}
+
+.tool-action-btn:hover {
+  background: color-mix(in srgb, var(--fg) 15%, transparent);
+  border-color: var(--accent);
+}
+
+.tool-action-btn:active {
+  transform: scale(0.98);
+}
+
+.tool-action-btn span:first-child {
+  font-size: 12px;
+}
+
+.tool-action-label {
+  display: none;
+}
+
+.tool-action-item:hover .tool-action-label {
+  display: inline;
+}
+
+@media (max-width: 768px) {
+  .tool-actions-dropdown {
+    opacity: 1;
+    visibility: visible;
+    transform: translateX(0) translateY(-50%);
+    pointer-events: auto;
+  }
+  .tool-action-label {
+    display: inline;
+  }
+}
+
+/* Processing state for tool items */
+.tool-action-item.processing {
+  opacity: 0.7;
+}
+
+.tool-action-item.processing .tool-actions-dropdown {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}

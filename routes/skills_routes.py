@@ -867,4 +867,188 @@ def setup_skills_routes(skills_manager: SkillsManager) -> APIRouter:
         results = skills_manager.get_relevant_skills(query, skills, max_items=10)
         return {"skills": results, "query": query, "count": len(results)}
 
+    @router.get("/finance/hedge-fund-daily/markets_display.json")
+    async def get_hedge_fund_daily_markets_display(request: Request):
+        """Serve hedge-fund-daily predictions and analysis for Markets tile."""
+        import json
+        import os
+        from pathlib import Path
+        from datetime import datetime, timedelta
+
+        user = _owner(request)
+
+        # Define report directory
+        report_dir = Path("/home/opc/odysseus-workspace/hedge-fund-reports")
+        if not report_dir.exists():
+            return {"error": "No hedge-fund reports directory found", "updated_at": None}
+
+        # Find latest prediction file
+        pred_files = sorted(report_dir.glob("*_predictions.json"), reverse=True)
+        if not pred_files:
+            return {"error": "No predictions found", "updated_at": None}
+
+        latest_pred = pred_files[0]
+
+        try:
+            with open(latest_pred, "r") as f:
+                predictions = json.load(f)
+        except Exception as e:
+            logger.error(f"Failed to load predictions: {e}")
+            return {"error": f"Failed to load predictions: {e}", "updated_at": None}
+
+        # Find latest actuals/comparison
+        actual_files = sorted(report_dir.glob("*_actuals.json"), reverse=True)
+        comparison_files = sorted(report_dir.glob("*_error_analysis.json"), reverse=True)
+        regression_files = sorted(report_dir.glob("*_regression.json"), reverse=True)
+        weight_files = sorted(report_dir.glob("model_weights_*.json"), reverse=True)
+
+        # Load comparison data
+        latest_comparison = None
+        if comparison_files:
+            try:
+                with open(comparison_files[0], "r") as f:
+                    latest_comparison = json.load(f)
+            except Exception:
+                pass
+
+        # Load regression data
+        regression = None
+        if regression_files:
+            try:
+                with open(regression_files[0], "r") as f:
+                    regression = json.load(f)
+            except Exception:
+                pass
+
+        # Load model weights
+        model_weights = {}
+        if weight_files:
+            try:
+                with open(weight_files[0], "r") as f:
+                    model_weights = json.load(f)
+            except Exception:
+                pass
+
+        # Build predictions list for table
+        recent_predictions = []
+        for p in predictions.get("predictions", []):
+            recent_predictions.append({
+                "ticker": p.get("fund"),
+                "predicted_direction": p.get("direction", "").lower(),
+                "confidence_score": p.get("confidence", 0),
+                "current_price": p.get("current_price"),
+                "dcf_value": p.get("dcf_value"),
+                "key_drivers": p.get("key_drivers", []),
+                "risk_factors": p.get("risk_factors", [])
+            })
+
+        # Build comparison results
+        comparison_results = []
+        if latest_comparison and "results" in latest_comparison:
+            for r in latest_comparison["results"]:
+                comparison_results.append({
+                    "ticker": r.get("fund"),
+                    "predicted_direction": r.get("predicted_direction", "").lower(),
+                    "actual_direction": r.get("actual_direction", "").lower(),
+                    "direction_match": r.get("direction_match", False),
+                    "error": r.get("error")
+                })
+
+        # Calculate summary stats
+        total_analyzed = len(predictions.get("predictions", []))
+        upward_count = sum(1 for p in predictions.get("predictions", []) if p.get("direction") == "UP")
+        downward_count = sum(1 for p in predictions.get("predictions", []) if p.get("direction") == "DOWN")
+        neutral_count = total_analyzed - upward_count - downward_count
+
+        # Accuracy from latest comparison
+        accuracy = 0.0
+        avg_error = 0.0
+        if latest_comparison:
+            accuracy = latest_comparison.get("directional_accuracy", 0.0)
+            avg_error = latest_comparison.get("mae", 0.0)
+
+        # Model weights
+        weights = model_weights.get("weights", {})
+        model_weights_display = {
+            "wacc_weight": weights.get("wacc", 0.25),
+            "fcf_weight": weights.get("fcf", 0.20),
+            "dcf_weight": weights.get("dcf", 0.20),
+            "technical_weight": weights.get("technical", 0.15),
+            "news_weight": weights.get("news_sentiment", 0.10),
+            "flow_weight": weights.get("flow", 0.10)
+        }
+
+        # Top picks summary
+        top_picks = []
+        for p in predictions.get("predictions", [])[:5]:
+            if p.get("direction") == "UP" and p.get("confidence", 0) > 0.6:
+                top_picks.append(f"{p['fund']} ({p['confidence']:.0%} confidence)")
+        top_picks_str = "; ".join(top_picks) if top_picks else "No high-confidence upward picks"
+
+        return {
+            "updated_at": predictions.get("timestamp"),
+            "total_analyzed": total_analyzed,
+            "accuracy": accuracy,
+            "avg_error": avg_error,
+            "upward_count": upward_count,
+            "downward_count": downward_count,
+            "neutral_count": neutral_count,
+            "top_picks": top_picks_str,
+            "model_weights": model_weights_display,
+            "recent_predictions": recent_predictions,
+            "latest_comparison": {"results": comparison_results} if comparison_results else None,
+            "regression": regression,
+            "model_version": predictions.get("model_version", "v1.0")
+        }
+
+    @router.get("/finance/crypto-top10/display.json")
+    async def get_crypto_top10_display(request: Request):
+        """Serve crypto top 10 data for Crypto tile."""
+        import json
+        from pathlib import Path
+
+        user = _owner(request)
+
+        # Define report directory
+        report_dir = Path("/home/opc/odysseus-workspace/crypto-reports")
+        if not report_dir.exists():
+            return {"error": "No crypto reports directory found", "updated_at": None, "coins": []}
+
+        # Find latest snapshot
+        snapshots = sorted(report_dir.glob("*.json"), reverse=True)
+        if not snapshots:
+            return {"error": "No crypto snapshots found", "updated_at": None, "coins": []}
+
+        latest_snapshot = snapshots[0]
+
+        try:
+            with open(latest_snapshot, "r") as f:
+                data = json.load(f)
+        except Exception as e:
+            logger.error(f"Failed to load crypto snapshot: {e}")
+            return {"error": f"Failed to load crypto snapshot: {e}", "updated_at": None, "coins": []}
+
+        # Handle both old format (latest.json with coins array) and new format
+        coins = data.get("coins", data if isinstance(data, list) else [])
+
+        # Transform to display format
+        display_coins = []
+        for coin in coins[:10]:
+            display_coins.append({
+                "rank": coin.get("rank", coin.get("market_cap_rank")),
+                "id": coin.get("id"),
+                "symbol": coin.get("symbol", "").upper(),
+                "name": coin.get("name"),
+                "price_usd": coin.get("price_usd", coin.get("current_price")),
+                "change_24h": coin.get("change_24h", coin.get("price_change_percentage_24h", 0)),
+                "volume_24h": coin.get("volume_24h", coin.get("total_volume")),
+                "market_cap": coin.get("market_cap"),
+                "last_updated": coin.get("last_updated")
+            })
+
+        return {
+            "updated_at": data.get("timestamp", data.get("fetched_at")),
+            "coins": display_coins
+        }
+
     return router

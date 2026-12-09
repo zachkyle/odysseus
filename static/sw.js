@@ -7,7 +7,7 @@
 //   - Other static assets (images/fonts/libs): cache-first with bg refresh.
 //   - API / non-GET: never cached.
 // Bump CACHE_NAME whenever the precache list or SW logic changes.
-const CACHE_NAME = 'odysseus-v663-passkeys';
+const CACHE_NAME = 'odysseus-v664-workspacedd';
 
 // KaTeX resolves these from its own stylesheet, so caching the CSS without them
 // gives offline math fallback glyphs instead of proper typesetting.
@@ -40,7 +40,7 @@ const KATEX_FONTS = [
 const PRECACHE = [
   '/',
   '/static/css/00-tokens.css?v=20260929csssplit',
-  '/static/css/01-agent-chat.css?v=20260929csssplit',
+  '/static/css/01-agent-chat.css?v=20261206workspacedd1',
   '/static/css/02-compare.css?v=20260929csssplit',
   '/static/css/03-agent-chat.css?v=20260929csssplit',
   '/static/css/04-memory.css?v=20260929csssplit',
@@ -60,7 +60,7 @@ const PRECACHE = [
   '/static/css/documents-gallery-editor.css?v=20260929csssplit',
   '/static/css/email-calendar-notes-tasks.css?v=20260929csssplit',
   '/static/css/cookbook-research-memory-settings.css?v=20260929csssplit',
-  '/static/app.js?v=20261125livelabels2',
+  '/static/app.js?v=20261206workspacedd1',
   '/static/js/storage.js',
   '/static/js/appConfig.js',
   '/static/js/ui.js?v=20260916largetoolscroll1',
@@ -172,7 +172,7 @@ const PRECACHE = [
   '/static/js/calendar/reminders.js',
   '/static/js/group.js',
   '/static/js/keyboard-shortcuts.js?v=20260829chatstyle12',
-  '/static/js/sidebar-layout.js?v=20260910sidebarbounce1',
+  '/static/js/sidebar-layout.js?v=20261206workspacedd1',
   '/static/js/tileManager.js?v=20260910responsivebounds1',
   '/static/js/section-management.js',
   '/static/lib/highlight.min.js',

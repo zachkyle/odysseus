@@ -389,8 +389,9 @@ def refresh_oauth_tokens(access_token: str, refresh_token: str, timeout: float =
 
 def _decode_jwt_payload(token: str) -> Dict[str, Any]:
     parts = (token or "").split(".")
-    if len(parts) < 2:
-        raise ValueError("not a JWT")
+    # Guard: valid JWT must have exactly 3 parts (header.payload.signature)
+    if not token or len(parts) != 3:
+        raise ValueError("Invalid JWT format")
     segment = parts[1]
     segment += "=" * (-len(segment) % 4)
     raw = base64.urlsafe_b64decode(segment.encode("ascii"))

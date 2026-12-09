@@ -872,12 +872,17 @@ def _external_execution_bridge(
 
 async def _stream_agent_with_execution_bridge(bridge, *args, **kwargs):
     with bind_turn_contract(kwargs.get("turn_contract")):
+        # Load-balancer orchestration for large tasks (src.orchestrator):
+        # sizes the turn, splits it into bounded subtasks under a per-subtask
+        # token cap, then merges. Small turns fall through to a single stream.
+        from src.orchestrator import orchestrate_turn
+
         if bridge is None:
-            async for chunk in stream_agent_loop(*args, **kwargs):
+            async for chunk in orchestrate_turn(stream_agent_loop, *args, **kwargs):
                 yield chunk
             return
         with bind_execution_bridge(bridge):
-            async for chunk in stream_agent_loop(*args, **kwargs):
+            async for chunk in orchestrate_turn(stream_agent_loop, *args, **kwargs):
                 yield chunk
 
 

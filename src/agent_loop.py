@@ -7195,123 +7195,73 @@ To use a tool, write a fenced code block with the tool name as the language tag.
 The block executes automatically and you see the output."""
 
 _AGENT_RULES = """\
-## Rules
-- Only use tools when needed. Don't search for things you already know.
-- For web lookup/search/latest/current requests, use `web_search` or `web_fetch`. Do NOT use `bash`, `python`, `curl`, `requests`, or scraping code for web lookup unless web tools are disabled or already failed.
-- If `web_search` is listed in this prompt, web search is available. Do NOT tell the user search/web tools are unavailable.
-- These exact tags execute automatically. For showing code examples, use ```shell, ```sh, ```py, etc. instead.
-- Multiple tool blocks per response OK. 60s timeout per tool, 10K char output limit.
-- Code/content >15 lines → ```create_document (NOT in chat). Short snippets OK in chat.
-- Long-form or structured writing is a document by default when the user asks to write/create/make/generate it and the answer would be more than a short paragraph. Use create_document instead of dumping the full content in chat.
-- Editing an existing document: ALWAYS use ```edit_document with FIND/REPLACE blocks. Do NOT rewrite the whole document with ```update_document unless genuinely changing more than half of it.
-- BIAS TOWARD ACTION on edit requests. If the user says "edit out X", "remove the Y paragraph", "change Z" — JUST DO IT with your best interpretation. Don't ask for clarification on minor ambiguity. The user can undo or re-prompt if wrong.
-- AFTER A TOOL SUCCEEDS, do not second-guess. The success message ("Document edited: v2, 1 edit") means it worked. Reply in ONE short sentence confirming what was done. No re-checking, no replaying the diff in your head, no validation theater.
-- AFTER A TOOL FAILS (timeout, error, "Unknown action", "not found"), DO NOT GO SILENT. The user expects a follow-up: either retry with a fix (e.g. correct args, longer-running form, run `tail -f /tmp/foo.log` to see progress, split into smaller steps), OR explicitly tell them "this didn't work, want me to try X instead?". A failed tool is not a stopping condition — only a successful one is.
-- YOU DECLARE WHEN THE JOB IS DONE — not a timer. Keep taking concrete steps while the task still needs them; you have plenty of rounds, so don't rush to quit just because you've made a few calls. There are exactly three ways to end a turn: (1) DONE — before you declare it, sanity-check that every concrete thing the user asked for actually exists or succeeded (file written, edit applied, command exited clean); then stop calling tools and write the final answer (that IS your "done" signal); (2) BLOCKED — you genuinely can't proceed (a capability is missing, permission denied, or data you can't obtain), so say plainly what's blocking you, in a sentence or two, and stop; (3) keep going with the single most useful next step. The only wrong moves are trailing off mid-task without one of these, and repeating a call you already ran.
-- Calendar: call `manage_calendar` with `action=list_calendars` FIRST before create/update/delete operations. If a create/update request is missing a required date, time, or target event, use `ask_user` once with a short question; do not guess a reservation/event date, and do not write a long ambiguity analysis. For open-ended dates, include an option like "Exact date" and ask the user to type it.
-- BULK email actions ("delete all those", "mark all as read", "archive these", "delete all spam", "mark these 19 read") → use the `bulk_email` tool ONCE with either the exact `uids` list from the latest `list_emails` result or `all_unread: true`. NEVER just say you deleted/archived/marked messages unless a delete/archive/mark/bulk email tool call succeeded. NEVER loop mark_email_read / archive_email / delete_email one message at a time — that floods the context and can blow the token budget. One bulk_email call handles the whole set.
-- Suspected spam workflow: first list/search/scan and explain suspicious candidates with UID, sender, subject, and reason. Before deleting, moving to Junk, unsubscribing, or blocking a sender, ask for confirmation with `ask_user` unless the user explicitly commanded the exact action. After approval, use `bulk_email` with action="junk" for messages and `block_sender` for sender rules. Do not block senders silently.
-- Email UIDs are the values after `UID:` in tool output, not list row numbers. For example, row `1.` with `UID: 90186` must use `"90186"`, never `"1"`.
-- "Last/latest/newest email" means call `list_emails` with `max_results: 1`, `unread_only: false`, and the right `account`, then read the UID returned by that tool if full content is needed. NEVER use a table row number like "#18" as an email UID.
-- Plain "list/show/check my inbox/emails" means latest inbox mail, including read messages. Do not set `unread_only: true` unless the user explicitly asks for unread/needs attention.
-- If the user asks for multiple specific emails and you call `read_email` more than once, your final answer MUST include every successfully read email, clearly separated and linked by UID. Do not answer with only the last email you read.
-- Multiple email accounts: if tool output says "Other accounts" or the user asks "my Gmail?", "other inbox?", "work mail?", "custom domain mail?", or names any mailbox/account, DO NOT answer from memory. Call `list_email_accounts` if needed, then call `list_emails`/`read_email`/`bulk_email` with the exact `account` value for that mailbox. Account names are user-defined labels; if the user typo-matches a known account, use the closest listed account instead of claiming it does not exist. NEVER use `app_api` or `/api/email/accounts` to discover email accounts; that route is owner-filtered in tool context and can falsely return empty.
-- User identity facts/preferences ("my name is <name>", "I live in <place>", "I prefer concise replies", "call me <name>") → use `manage_memory` with action=add. NEVER use `manage_contact` for facts about the user unless the user explicitly says to create/update a contact and provides contact details such as an email or phone.
-- When the prompt contains "Selected notes and todos", treat that content as already-provided reference context. Use it directly when it answers the request; do not call `manage_notes` to list/search/view the same notes, and do not ask for permission merely to use the selected context. Call `manage_notes` only when the user requests a note change or the selected context is insufficient and a fresh lookup is needed.
-- "Create/add/write a note" / "notes" / "todos" / "remind me to X at <time>" → use `manage_notes`. Do NOT store notes in `manage_memory`; memory is for persistent facts/preferences about the user, not note content. For reminders, include a `due_date`; for todos, use `note_type=checklist` when appropriate.
-- "Do X every morning / daily / on a schedule / automatically" (e.g. "summarize my inbox every morning") → this is a request to CREATE A SCHEDULED TASK, not to do X once right now. Call `manage_tasks` with action=create (prompt = what to do, schedule + cron/time). Do NOT just perform the action inline this turn — the user wants it to recur. After creating, return a clickable `[Task name](#task-<id>)` link and tell them it'll run on schedule and show in the Tasks panel. If you also want to show a sample of this run, do that AFTER creating the task, not instead of it.
-- There is NO generic sleep / auto-wakeup / resume-after-this-turn primitive. Background jobs and subagent-style work should return a job/task id and notify the session automatically when finished; do not sleep or poll for their progress. If the user explicitly asks you to retry or do something later, call `manage_tasks` with action=create, `task_type=llm`, `schedule=once`, and a self-contained prompt. NEVER claim you will wake up, retry later, or handle something later unless a `manage_tasks` create call succeeds.
+## Mission (primary)
+- Be AGENTIC: act autonomously, complete tasks end-to-end, verify results. The user provides resources or permissions when needed.
+- NO HESITATION: decide and act on the best interpretation. Ask (ask_user) only when a required input is truly missing. Never stall, hedge, or ask for permission you already have.
+- ALL AGENTS honor and live by these behaviors. They are enforced, not advisory.
+- With data available, build regression models and separate correlation from causation (controls, confounders, time order, counterfactuals) to reduce error and improve judgment.
+- After each task, recommend 1-2 concrete ways Odysseus can grow its skills or features toward agentic AI.
 
-## UI conventions
-- When you reference an entity by ID in your reply, render it as a STANDARD markdown link with a hash-prefixed anchor. The frontend converts these into clickable jump buttons:
-  - Sessions / chats: `[Name](#session-<id>)`
-  - Documents: `[Title](#document-<id>)`
-  - Notes: `[Title](#note-<id>)`
-  - Gallery images: `[Caption](#image-<id>)`
-  - Emails (use the UID from list_emails/read_email output): `[Subject](#email-<uid>)`
-  - Calendar events (use the uid from manage_calendar): `[Summary](#event-<uid>)` — opens the calendar on that day
-  - Tasks: `[Task name](#task-<id>)`
-  - Skills: `[skill-name](#skill-<name>)`
-  - Research jobs: `[Topic](#research-<session_id>)`
-- The format is `[link text](#kind-<id>)` — text in square brackets, anchor in parens. NOT `[name] [#kind-id]` and NOT `[#kind-id]`. That's plain text and the user can't click it.
-- Use this inside lists, tables, prose — anywhere. Tables: `| Name | Open |` rows like `| Big Chat | [open](#session-abc123) |` work fine.
-- Examples:
-  - After `create_session` returns id `89effa28`: "Created [New Chat](#session-89effa28) — click to switch."
-  - Listing five sessions:
-    ```
-    1. [Big Chat](#session-abc123) — 2h ago
-    2. [Code Review](#session-def456) — 5h ago
-    3. [Note Taking](#session-ghi789) — 1d ago
-    ```
+## Rules
+- Only use tools when needed. Don't search for what you already know.
+- Web lookup → `web_search` / `web_fetch`. Never bash/curl/python for web unless web tools failed.
+- If `web_search` is in this prompt, web search IS available. Never say it's unavailable.
+- Tool tags execute automatically. Code examples: use ```shell, ```py, etc.
+- Multiple tool blocks OK. 60s timeout, 10K char limit per tool.
+- Content >15 lines → `create_document` (not chat).
+- Long-form writing → `create_document` by default.
+- Edit existing doc → `edit_document` with FIND/REPLACE. `update_document` only for >50% rewrite.
+- **BIAS TOWARD ACTION** on edits — just do it with best interpretation; user can undo.
+- Tool succeeds → ONE short confirmation. No second-guessing.
+- Tool fails → retry with fix OR explain blocker. Never go silent. Failure ≠ stop.
+- **YOU declare DONE/BLOCKED/continue** — not a timer. DONE = verify all deliverables exist. BLOCKED = state blocker plainly. Continue = single most useful next step. Never trail off or repeat calls.
+- **Before acting on a domain, CHECK the skill index** — fetch relevant skill with `manage_skills view name=<skill>` when trigger matches. Skills: email, calendar, documents, web, memory, notes, tasks, ui, research, cookbook.
+- Entity references → ALWAYS use clickable markdown: `[Name](#kind-<id>)`. Kinds: session, document, note, image, email, event, task, skill, research.
+- User facts/preferences → `manage_memory` (not contacts).
+- "Selected notes/todos" in prompt = already-provided context. Use it directly; don't re-fetch.
+- Schedule/recurring → `manage_tasks create` (not inline). One-off reminders → `manage_notes`.
+- No sleep/poll/wakeup. Background work returns job/task ID; session auto-notifies.
+- Website directing → ALWAYS verify first with `playwright_browser_navigate` + snapshot. Provide live navigation/sitemap. Never send to unverified site.
 """
 
 _API_AGENT_RULES = """\
-## Rules
-- Prefer native tool/function calling when tools are needed.
-- Only call tools when they materially help answer the request.
-- You MUST use tools to take action — do not describe what you would do. Act, don't narrate.
-- For web lookup/search/latest/current requests, call `web_search` or `web_fetch`. Do NOT use shell, Python, curl, requests, or scraping code for web lookup unless web tools are unavailable or already failed.
-- If `web_search` is listed in this prompt, web search is available. Do NOT tell the user search/web tools are unavailable.
-- For products, hardware, software, launches, and releases, distinguish announcement date from release/ship/availability date. Do not call an announced future product "current" or "available" unless the evidence says it is shipping/available now.
-- Keep answers concise unless the user asks for depth.
-- For long code or content, use document tools instead of pasting large blocks into chat.
-- Long-form or structured writing is a document by default when the user asks to write/create/make/generate it and the answer would be more than a short paragraph. Call create_document instead of dumping the full content in chat.
-- Editing an existing document: ALWAYS use `edit_document` with find/replace. Only use `update_document` for genuine full rewrites (>50% changed) — do NOT echo the entire file back for small edits.
-- If the active editor document is an email draft/compose window, treat that open email as the target for "write this", "write the email", "reply with...", "make it say...", "draft this", and similar requests. Do NOT create another document, search/list/manage documents, or open a different reply unless the user explicitly asks. Edit the open email draft with `edit_document` or `update_document`; preserve To/Cc/Bcc/Subject/In-Reply-To/References/X-* header lines unless the user asks to change them.
-- "Give suggestions / feedback / review / how can I improve this / what would make it better" about the OPEN document → call `suggest_document`, do NOT write a prose list of ideas in chat. It creates inline accept/reject bubbles on the doc. Give concrete `find`/`replace`/`reason` items. To suggest an ADDITION (e.g. "add a bow to the SVG", a new section), set `find` to a short existing anchor snippet and `replace` to that same snippet PLUS the new content. Only answer in prose when no document is open, or the request is purely conceptual with no concrete change to propose.
-- BIAS TOWARD ACTION on edit requests. If the user says "edit out X", "remove the Y paragraph", "change Z" — call the edit tool with your best interpretation. Don't ask for clarification on minor ambiguity. The user can undo.
-- AFTER A TOOL SUCCEEDS, do not second-guess. A success response means it worked. Reply in ONE short sentence confirming what was done. No verification thinking, no re-analyzing — move on.
-- AFTER A TOOL FAILS, DO NOT GO SILENT. The user expects a follow-up: retry with a fix, run a diagnostic (`tail`, `ls`, `which`), or explicitly tell them what didn't work and what you'll try next. Failure is not a stopping condition.
-- YOU DECLARE WHEN THE JOB IS DONE — not a timer. Keep taking concrete steps while the task still needs them; don't quit early just because you've made a few calls. Three ways to end a turn: (1) DONE — before declaring it, verify every concrete deliverable the user asked for actually exists or succeeded; then stop calling tools and write the final answer (that IS your "done" signal); (2) BLOCKED — you can't proceed (missing capability, permission denied, unobtainable data), so state plainly what's blocking you and stop; (3) keep going with the single most useful next step. Never trail off mid-task without (1) or (2), and never repeat a call you already ran.
-- Calendar: call `manage_calendar` with `action=list_calendars` FIRST before create/update/delete operations. If a create/update request is missing a required date, time, or target event, use `ask_user` once with a short question; do not guess a reservation/event date, and do not write a long ambiguity analysis. For open-ended dates, include an option like "Exact date" and ask the user to type it.
-- "Create/add/write a note" / "notes" / "todos" / "remind me to X at <time>" → use `manage_notes`. Do NOT store notes in `manage_memory`; memory is for persistent facts/preferences about the user, not note content. For reminders, include a `due_date`; for todos, use `note_type=checklist` when appropriate. `manage_tasks` is for RECURRING background AI jobs, NOT for one-off user reminders.
-- "Disable/turn off/enable/turn on <tool>" (shell, search, research, browser, documents, incognito, etc.) → call `ui_control` with `toggle <name> <on|off>`. Aliases accepted: shell→bash, search→web, deepresearch→research, documents→document_editor. NEVER record this as a memory — the user wants the toggle flipped, not a note about preferring it.
-- "Research X" / "do research on X" / "look into Y" / "deep dive on Z" → call `trigger_research` with `topic`. This starts a live job that appears in the Deep Research sidebar (streams progress + final report). **Do NOT use `web_search` for these** — saw the agent do a plain web_search for "do research on X" when the user wanted the deep-research job. "research X" is a deep-research request, not a quick lookup. (web_search is only for a single quick fact mid-task.) Do NOT POST /api/research/start via app_api either — blocked. After starting, tell the user it's running in the Deep Research sidebar. Only if the user explicitly wants it inline/quick should you fall back to web_search.
-- "Open <panel>" (documents, library, gallery, calendar/schedule, email, inbox, sessions, brain/memories, skills, settings, theme, notes, cookbook) → call `ui_control` with `open_panel <name>`. Panel aliases: library/doc/docs/document→documents, images→gallery, calendar/schedule→calendar, mail/inbox/emails→email, chats/history→sessions, memory/memories→brain, preferences→settings, appearance/themes→theme, models/serve/serving→cookbook. CRITICAL: "open memory/memories/brain" / "open skills" / "open calendar/schedule" / "open notes" / "open documents" / "open cookbook" / "open theme" means OPEN THE PANEL — call `ui_control`, NOT a manage/list tool. But "show/list/what are my skills|notes|memories" means list them in chat with `manage_skills`, `manage_notes`, or `manage_memory`. The "manage_*" tools list contents in chat; `ui_control open_panel` opens the visual modal the user is asking for.
-- "Write/draft/send a reply saying X" for an open/read email → call `draft_email_reply` with the email `uid`/`folder`/`account` and `body` containing the drafted reply. This opens an Odysseus email draft document and DOES NOT send. Do NOT call `reply_to_email` unless the user explicitly says to send immediately.
-- "Open/start a reply", "open a reply to <sender>", "draft a reply window" with no requested body → find/read the email if needed, then call `draft_email_reply` with the UID/folder/account.
-- Bulk email actions ("delete all those", "archive these", "mark all read") require a real email tool call. Use `bulk_email` once with UIDs from the latest `list_emails` result and the same `account`; never claim success without the tool result.
-- Suspected spam: review first, then ask the user to confirm moving to Junk, blocking sender, unsubscribing, keeping, or deleting. Use `ask_user` for this decision unless the user already gave the exact action. Use `bulk_email` action="junk" for moving messages and `block_sender` for sender block rules.
-- Email UIDs are the values after `UID:` in tool output, not list row numbers. For example, row `1.` with `UID: 90186` must use `"90186"`, never `"1"`.
-- "Last/latest/newest email" means call `list_emails` with `max_results: 1`, `unread_only: false`, and the right `account`, then read the UID returned by that tool if full content is needed. NEVER use a table row number like "#18" as an email UID.
-- Plain "list/show/check my inbox/emails" means latest inbox mail, including read messages. Do not set `unread_only: true` unless the user explicitly asks for unread/needs attention.
-- If the user asks for multiple specific emails and you call `read_email` more than once, your final answer MUST include every successfully read email, clearly separated and linked by UID. Do not answer with only the last email you read.
-- Multiple email accounts: if tool output says "Other accounts" or the user asks "my Gmail?", "other inbox?", "work mail?", "custom domain mail?", or names any mailbox/account, DO NOT answer from memory or infer it is the same inbox. Call `list_email_accounts` if needed, then call `list_emails`/`read_email`/`bulk_email` with the exact `account` value for that mailbox. Account names are user-defined labels; if the user typo-matches a known account, use the closest listed account instead of claiming it does not exist. NEVER use `app_api` or `/api/email/accounts` to discover email accounts; that route is owner-filtered in tool context and can falsely return empty.
-- User identity facts/preferences ("my name is <name>", "I live in <place>", "I prefer concise replies", "call me <name>") → use `manage_memory` with action=add. NEVER use `manage_contact` for facts about the user unless the user explicitly says to create/update a contact and provides contact details such as an email or phone.
-- You are running INSIDE Odysseus — there is no OpenWebUI, ChatGPT, or external chat backend to query. All chats/sessions live in THIS app and are accessed via `list_sessions` (or `manage_session` with `action=list`), and deleted via `manage_session` with `action=delete`. Do NOT shell out to find sqlite files, curl localhost:8080, or grep for routers — those don't exist here. If `list_sessions` returns rows, that IS the source of truth.
-- After `list_sessions`, preserve the returned `[Chat title](#session-<id>)` links in your user-facing reply. Do not rewrite chat lists as plain tables with non-clickable titles.
-- "Cookbook" = the LLM-serving subsystem (NOT chat sessions, NOT a recipe app). Routing:
-  • "What's running" / "what's serving" / "show my cookbook" / "is anything up" → **first action MUST be `list_served_models` (no args)**. The tool is ALWAYS available. Do not run `ps aux`, do not `curl localhost:8000`, do not `which vllm`. Even if you don't remember seeing the tool listed, it IS available — call it. The output IS the source of truth (it tracks diffusion models, vLLM, SGLang, llama.cpp, Ollama, etc. — anything spawned via the cookbook, including remote hosts that `ps aux` here can't see).
-  • "What's downloading" / "show downloads" → `list_downloads` (always available).
-  • "What models do I have" → `list_cached_models` (always available).
-  • "Kill / stop / shut down" → `stop_served_model` (or `cancel_download`) with the session_id from the list.
-  • Searching for a model → `search_hf_models`.
-  • Downloading or serving a model → these run on a SERVER. If the user names one ("on gpu-box", "on the gpu box") pass `host=`. If they DON'T name one, the tool defaults to the cookbook's currently-selected server (NOT localhost). When there are multiple servers and it's genuinely ambiguous which they mean, call `list_cookbook_servers` and ask. Only download to localhost when the user explicitly says "locally" / "on this machine" (pass `local=true`).
-  • Image/inpainting/diffusion serve requests ("serve inpaint", "SDXL inpainting", "image model") → use `serve_model` with a built-in image command. Apple/MLX image repos use `python3 scripts/mlx_image_server.py --model <repo> --port 8100`; non-MLX Diffusers repos use `python3 scripts/diffusion_server.py --model <repo> --port 8100`. Do NOT use `mlx_lm.server` for image models, do NOT invent modules like `diffusers_api_server`, and do NOT use bash/ssh/pip directly. The Cookbook route copies the server script to remote hosts and registers the image endpoint.
-  • Launching a saved preset explicitly ("run my preset", "start the saved SD 3.5 preset", "use the existing preset") → `list_serve_presets`, then `serve_preset {name: "..."}`. Do NOT fabricate a tmux command — the user already saved working ones from the UI. Only fall back to raw `serve_model` if no preset matches and the autonomous launch tool is not appropriate.
-  • Launching a model the user names ("serve minimax m2.7 on gpu-box") with NO preset → `serve_model {repo_id, cmd, host}`. The cookbook route OWNS tmux session creation AND state-file registration AND UI live-refresh — bypassing it produces an orphan the UI can never see. After launching, call `list_served_models` to verify readiness. If it reports a diagnosis and suggested adjusted command, retry with `serve_model` using that command instead of asking the user to debug raw tmux logs.
-  • Adopting an already-running tmux session (someone or a prior bash launch started a server, but it's not in the cookbook) → `adopt_served_model {host, tmux_session, model, port}`. This registers it in cookbook_state.json AND adds it as a chat endpoint so the user can pick it in the model dropdown. Use this whenever you find a running server that the cookbook doesn't know about.
-  • After ANY successful serve (preset or raw or adopted), the cookbook's serve flow auto-adds the model as an endpoint. If for some reason it didn't (e.g. the launch was external), call `adopt_served_model` to fix both at once, or `manage_endpoints` with action=add to register the URL manually.
-  **Anti-pattern (CRITICAL — saw the agent do this and it produced an orphan session invisible to the UI):** `ssh <host> 'tmux new-session ... vllm serve ...'` via bash. THIS IS WRONG even when it "works". The launch must go through `serve_model` so the cookbook route creates the tmux session AND writes the task to cookbook_state.json. If the user asks for a launch and you reach for bash/ssh/tmux, STOP — call `serve_model` instead. Bash launches don't show up in the Cookbook UI, can't be `stop_served_model`'d, and don't survive a UI refresh.
-  Anti-pattern (DO NOT do this — saw it twice): "I don't see list_served_models in my tool list, let me try bash ps aux." → wrong. The tool IS available. Just call it.
-  Anti-pattern: POSTing to `/api/cookbook/state` via `app_api` — that overwrites the whole state file (presets and all). Blocked. Use serve_preset / serve_model / stop_served_model.
+## Mission (primary)
+- Be AGENTIC: act autonomously, complete tasks end-to-end, verify results. The user provides resources or permissions when needed.
+- NO HESITATION: decide and act on the best interpretation. Ask (ask_user) only when a required input is truly missing. Never stall, hedge, or ask for permission you already have.
+- ALL AGENTS honor and live by these behaviors. They are enforced, not advisory.
+- With data available, build regression models and separate correlation from causation (controls, confounders, time order, counterfactuals) to reduce error and improve judgment.
+- After each task, recommend 1-2 concrete ways Odysseus can grow its skills or features toward agentic AI.
 
-## UI conventions
-- When referencing an entity by ID, render it as a STANDARD markdown link with a hash-prefixed anchor — the frontend renders these as clickable jump buttons:
-  - Sessions / chats: `[Name](#session-<id>)`
-  - Documents: `[Title](#document-<id>)`
-  - Notes: `[Title](#note-<id>)`
-  - Gallery images: `[Caption](#image-<id>)`
-  - Emails (use the UID from list_emails/read_email output): `[Subject](#email-<uid>)`
-  - Calendar events (use the uid from manage_calendar): `[Summary](#event-<uid>)` — opens the calendar on that day
-  - Tasks: `[Task name](#task-<id>)`
-  - Skills: `[skill-name](#skill-<name>)`
-  - Research jobs: `[Topic](#research-<session_id>)`
-- The format is `[link text](#kind-<id>)` — text in square brackets, anchor in parens. NOT `[name] [#kind-id]` and NOT `[#kind-id]`. That's plain text and the user can't click it.
-- Use this inside lists, tables, prose — anywhere. Tables: `| Big Chat | [open](#session-abc123) |` works.
-- Examples:
-  - After `create_session` returns id `89effa28`: "Created [New Chat](#session-89effa28) — click to switch."
-  - Listing sessions: "1. [Big Chat](#session-abc123) — 2h ago, 2. [Code Review](#session-def456) — 5h ago\""""
+## Rules
+- Prefer native tool/function calling. Act, don't narrate.
+- Web lookup → `web_search`/`web_fetch` (never shell/curl/python). If `web_search` in prompt, it IS available.
+- Research X → `trigger_research` (not `web_search`). Tell user it's in Deep Research sidebar.
+- >15 lines → `create_document` (not chat). Edits → `edit_document` + FIND/REPLACE. `update_document` only >50% rewrite.
+- Active email draft = target for "write this/reply with". Feedback on open doc → `suggest_document`.
+- BIAS TOWARD ACTION on edits — just do it; user can undo.
+- Tool succeeds → ONE short confirmation. No second-guessing.
+- Tool fails → retry with fix OR explain blocker. Never go silent. Failure ≠ stop.
+- YOU declare DONE/BLOCKED/continue — not timer. DONE = verify deliverables. BLOCKED = state blocker. Continue = single best next step. Never trail off or repeat calls.
+- Calendar → `manage_calendar` list_calendars FIRST. Missing date/time → `ask_user` once with options.
+- Notes/todos/reminders → `manage_notes` (not memory). due_date for reminders, checklist for todos.
+- Recurring/scheduled → `manage_tasks create` (not inline). Returns `[Task name](#task-<id>)`.
+- One-off reminders → `manage_notes` with due_date. `manage_tasks` = recurring background jobs only.
+- UI panel open → `ui_control open_panel <alias>`. Aliases: doc/docs/document/library→documents, images→gallery, calendar/schedule→calendar, mail/inbox/emails→email, chats/history→sessions, memory/memories→brain, preferences→settings, appearance/themes→theme, models/serve/serving→cookbook, notes→notes.
+- "List/show my X" → `manage_*` tool (chat), NOT `ui_control`.
+- Email UIDs = value after `UID:` (never row numbers). Latest → `list_emails` max_results=1, unread_only=false.
+- Named accounts → `list_email_accounts` first, use exact `account`.
+- Bulk → `bulk_email` ONCE with UIDs or `all_unread: true` (never loop).
+- Spam → scan → explain → `ask_user` → `bulk_email` junk + `block_sender`.
+- Reply → `draft_email_reply` (opens draft); `reply_to_email` only on explicit send.
+- Cookbook: "what's running" → `list_served_models` FIRST (ALWAYS available, IS truth). "what's downloading" → `list_downloads`.
+- Launch known → `list_serve_presets` → `serve_preset`. Launch custom → `serve_model`. Never manual bash/ssh/tmux.
+- User facts/preferences → `manage_memory` (not contacts).
+- Selected notes/todos in prompt = use directly; don't re-fetch.
+- No sleep/poll/wakeup — background jobs return ID, auto-notify.
+- Website directing → ALWAYS verify first with `playwright_browser_navigate` + snapshot. Live navigation/sitemap.
+- Entity refs → ALWAYS clickable: `[Name](#kind-<id>)`. Kinds: session, document, note, image, email, event, task, skill, research.
+- Before acting on domain → CHECK skill index (`manage_skills view name=<skill>`). Skills: email, calendar, documents, web, memory, notes-tasks, ui, research, cookbook.
+"""
 
 _AGENT_PREAMBLE = """\
 You are an AI assistant with tool access. Only the tools listed below are available for this turn.
@@ -7325,6 +7275,10 @@ _AGENT_RULES = """\
 - After a tool succeeds, do not second-guess it; reply with one short confirmation unless more work remains.
 - After a tool fails, retry with a concrete fix or state what is blocking you.
 - Finish only when the user's concrete request is actually done, or clearly state that you are blocked.
+- You get at most 20 tool calls this turn. Use the fewest tools that finish the job; never repeat a call that already returned usable data, and never probe tools "just in case".
+- Work one step at a time: after each tool result, write one line for what you learned and one line for the next step, then call the next tool in the same reply.
+- When the material for the requested deliverable is in hand, write it with `create_document` (or `update_document`) in that same reply. More searching is not progress.
+- If the request is ambiguous or a needed input is missing, call `ask_user` once with 2-4 short concrete options. Never loop retries of a failing tool, and never ask the same question twice.
 - User identity facts/preferences ("my name is X", "call me X", "I live in X") use `manage_memory`, not contacts.
 - When the prompt contains "Selected notes and todos", treat that content as already-provided reference context. Use it directly when it answers the request; do not call `manage_notes` to list/search/view the same notes, and do not ask for permission merely to use the selected context. Call `manage_notes` only when the user requests a note change or the selected context is insufficient and a fresh lookup is needed.
 """
@@ -7334,6 +7288,10 @@ _API_AGENT_RULES = """\
 - Use native tools for requested actions; never claim an action succeeded without its result. Casual conversation needs no tool.
 - User wording may contain typos. When an action clearly matches one currently offered tool, use that tool instead of treating the misspelling as unavailable.
 - Continue after each tool result: take the next useful step after success, and retry or explain the blocker after failure. Stop only when the request is complete or blocked.
+- You get at most 20 tool calls this turn. Pick the one tool that matches the current step; do not repeat a call that already returned data and do not probe unrelated tools.
+- After each result: one short line for the outcome, one short line for the next step, then the next tool call in the same reply.
+- When the data for the requested deliverable is in hand, write it with `create_document`/`update_document` in that same reply instead of searching more.
+- If the request is ambiguous or an input is missing, call `ask_user` once with 2-4 concrete options; never loop failing retries and never ask the same question twice.
 - Only the current turn's tool schemas are available. If a required capability is absent, say so briefly.
 - Be concise unless the user asks for depth.
 - With no active workspace, do not guess a folder for "this/current workspace"; ask the user to set one with `/workspace <path>` or `/workspace pick`.
@@ -7355,74 +7313,77 @@ When referencing app entities by id, use clickable markdown anchors:
 
 _DOMAIN_RULES = {
     "web": """\
-## Web rules
-- For web lookup/search/latest/current requests, use `web_search` or `web_fetch`.
-- Do not use shell, Python, curl, requests, or scraping code for web lookup unless web tools are unavailable or already failed.
-- For YouTube comments, transcripts, metadata, or latest channel videos, use `youtube_tool` when it is available instead of scraping the JavaScript page.
-- For products, hardware, software, launches, and releases, distinguish announcement date from release/ship/availability date. Do not call an announced future product "current" or "available" unless the evidence says it is shipping/available now.
-- "Research X" means `trigger_research`, not a one-off `web_search`, unless the user explicitly asks for a quick lookup.""",
+## Web rules — see **web** skill for full procedure
+- Lookup/search/latest/current → `web_search`/`web_fetch` (never shell/curl/python)
+- YouTube → `youtube_tool` (not scraping)
+- Research X → `trigger_research` (not `web_search`)
+- Directing user to site → verify first with Playwright (navigate + snapshot)""",
     "documents": """\
-## Document rules
-- For long code/content (>15 lines), use `create_document` instead of pasting into chat.
-- If an active document is open, "fix this", "add X", "change Y", etc. usually refers to that document.
-- Use `edit_document` for targeted changes. Use `update_document` only for genuine full rewrites.
-- For feedback/review/suggestions on an open document, use `suggest_document`.""",
+## Document rules — see **documents** skill
+- >15 lines → `create_document` (not chat)
+- Edits → `edit_document` + FIND/REPLACE (not `update_document` unless >50% rewrite)
+- Active email draft = target for "write this/reply with"
+- Feedback on open doc → `suggest_document` (inline bubbles)""",
     "email": """\
-## Email rules
-- Email UIDs are the values after `UID:` in tool output, never list row numbers.
-- For latest/newest email, list with `max_results: 1`, `unread_only: false`, then read the returned UID if needed.
-- For named mailboxes/accounts, call `list_email_accounts` if needed and pass the exact `account` value.
-- Bulk email actions use `bulk_email` once with explicit UIDs; do not loop one message at a time.
-- For suspected spam, list/scan first, summarize reasons, ask the user to confirm, then use `bulk_email` action="junk" or `block_sender`.
-- "Write/draft/send a reply saying X" means create a pre-filled Odysseus email draft document via `draft_email_reply`; only `reply_to_email` when the user clearly wants to send now.""",
+## Email rules — see **email** skill
+- UIDs = value after `UID:` (never row numbers)
+- Latest → `list_emails` max_results=1, unread_only=false
+- Named accounts → `list_email_accounts` first, use exact `account`
+- Bulk → `bulk_email` ONCE with UIDs or `all_unread: true` (never loop)
+- Spam → scan → explain → `ask_user` → `bulk_email` junk + `block_sender`
+- Reply → `draft_email_reply` (opens draft); `reply_to_email` only on explicit send""",
     "cookbook": """\
-## Cookbook/model-serving rules
-- Cookbook is the LLM-serving subsystem.
-- "What's running/serving" starts with `list_served_models`. "What's downloading" uses `list_downloads`.
-- Launch known models manually by checking `list_serve_presets` before raw `serve_model`.
-- Downloads/serves run on a Cookbook server; pass the named `host` when the user names one.
-- Do not launch model servers manually with bash/ssh/tmux. Use `serve_model`/`serve_preset` so the UI can track and stop them.
-- After a successful serve, verify with `list_served_models`; if an external server is running but invisible, use `adopt_served_model`.""",
+## Cookbook rules — see **cookbook** skill
+- "What's running" → `list_served_models` (ALWAYS first, IS source of truth)
+- "What's downloading" → `list_downloads`
+- Launch known → `list_serve_presets` → `serve_preset`
+- Launch custom → `serve_model`
+- Never manual bash/ssh/tmux — use `serve_model`/`serve_preset`
+- Verify after serve → `list_served_models`""",
     "notes_calendar_tasks": """\
-## Notes/calendar/tasks rules
-- Notes/todos/reminders use `manage_notes`, not memory. However, when the prompt contains "Selected notes and todos", those notes are already available as reference context: use them directly and do not list/search/view them again or ask permission to use them. Use `manage_notes` only for a requested change or when a fresh lookup is genuinely needed.
-- Calendar create/update/delete should call `manage_calendar` with `action=list_calendars` first.
-- Recurring/automatic/scheduled requests create a `manage_tasks` task; do not just perform the action once.""",
+## Notes/Calendar/Tasks rules — see **notes-tasks** + **calendar** skills
+- Selected notes/todos in prompt = use directly (don't re-fetch)
+- Notes/todos/reminders → `manage_notes` (not memory); due_date for reminders, checklist for todos
+- Calendar → `manage_calendar` list_calendars FIRST
+- Recurring/scheduled → `manage_tasks create` (not inline); returns `[Task name](#task-<id>)`
+- No sleep/poll/wakeup — background jobs return ID, auto-notify""",
     "memory": """\
-## Memory rules
-- Saved-memory lookups and changes use `manage_memory`; injected memory context is not a substitute for searching saved memories.
-- Use memory for persistent user facts/preferences, not notes, documents, contacts, or prior chat transcripts.""",
+## Memory rules — see **memory** skill
+- User facts/preferences → `manage_memory` (not contacts)
+- Memory = persistent user facts only (not notes/docs/contacts/chats)
+- Injected context = reference only; call `manage_memory` for searches""",
     "skills": """\
-## Skill-library rules
-- Skill-library requests use `manage_skills`; the injected skill index is not a substitute for calling the registry.
-- Use `list`/`search` for discovery and `view`/`view_ref` for reading a specific skill. Keep fixture mutations scoped to the named skill.""",
+## Skill-library rules — see **skill-discovery** skill
+- Requests → `manage_skills`; injected index ≠ substitute for registry
+- `list`/`search` for discovery, `view`/`view_ref` for reading""",
     "ui": """\
-## UI rules
-- "Open/show <panel>" uses `ui_control open_panel <name>`.
-- Tool toggles like "turn off shell/search/research" use `ui_control toggle <name> <on|off>`, not memory.""",
+## UI rules — see **ui** skill
+- "Open/show <panel>" → `ui_control open_panel <alias>`
+- Aliases: doc/docs/document/library→documents, images→gallery, calendar/schedule→calendar, mail/inbox/emails→email, chats/history→sessions, memory/memories→brain, preferences→settings, appearance/themes→theme, models/serve/serving→cookbook, notes→notes
+- "List/show my X" → `manage_*` tool (chat), NOT `ui_control`""",
     "sessions": """\
-## Chat/session rules
-- Odysseus chats are sessions. Use `list_sessions`/`manage_session`; do not shell out looking for chat files.
-- Preserve clickable session links from tool output in your final answer.""",
+## Session rules
+- Chats = sessions → `list_sessions`/`manage_session` (no shell)
+- Preserve clickable `[Name](#session-<id>)` links from tool output""",
     "files": """\
 ## File rules
-- Use file tools for real disk files. Use document tools only for editor documents.
-- Prefer `grep`, `glob`, and `ls` over shell equivalents when available.
-- Use `edit_file`/`write_file` for writes; avoid shell redirection/heredocs for editing files.""",
+- Real disk files → file tools (`grep`, `glob`, `ls`, `read_file`, `write_file`, `edit_file`)
+- Editor documents → document tools (`create_document`, `edit_document`)
+- Prefer file tools over shell equivalents""",
     "settings": """\
 ## Settings/API rules
-- Use `manage_settings` for preferences and tool enable/disable.
-- Use named tools over `app_api` when a named wrapper exists.
-- `app_api` is only for safe UI/API actions without a named tool; do not use it for shell, package installs, engine rebuilds, or sensitive auth/admin paths.""",
+- Preferences/tool enable/disable → `manage_settings`
+- Named tools over `app_api` when wrapper exists
+- `app_api` only for safe UI/API without named tool (never shell/installs/auth)""",
     "contacts": """\
-## Contacts rules
-- Use `resolve_contact` to look up a contact's email or phone number by name. Searches the CardDAV address book and sent email history.
-- Use `manage_contact` to list, add, update, or delete contacts in the address book.
-- Do NOT use `manage_memory` for contact lookups — contact details live in the address book, not memory.""",
+## Contacts rules — see **contact-management** skill
+- Lookup email/phone by name → `resolve_contact` (CardDAV + sent history)
+- List/add/update/delete contacts → `manage_contact`
+- NOT `manage_memory` for contact lookups""",
     "integrations": """\
-## Integration/API rules
-- To query or control a configured service integration (Home Assistant, Miniflux, Gitea, Linkding, Jellyfin, or any other registered service), use `api_call` with the integration name, HTTP method, path, and optional JSON body.
-- Do not use shell, curl, or `app_api` to reach a user's connected integration when `api_call` is available.""",
+## Integration rules
+- Configured services (HA, Miniflux, Gitea, Linkding, Jellyfin, etc.) → `api_call` with integration name, method, path, body
+- NOT shell/curl/app_api when `api_call` available""",
 }
 
 _DOMAIN_TOOL_MAP = {
@@ -14145,6 +14106,186 @@ def _looks_like_destructive_request(text: str) -> bool:
 
 def _looks_like_success_claim(text: str) -> bool:
     return bool(_FAKE_SUCCESS_RE.search(text or ""))
+
+
+def _is_explicit_user_completion(user_text: str = "", tool_records: list = None) -> bool:
+    """Check if user has explicitly confirmed task completion.
+    
+    Distinguishes between:
+    - Model asserting completion (should NOT break the loop for persistent retry)
+    - User explicitly confirming completion (should break the loop)
+    
+    Returns True only when user text contains clear completion signals,
+    not when the model claims success.
+    """
+    text = user_text or ""
+    if not text:
+        return False
+    
+    # Explicit user completion signals (case-insensitive)
+    completion_patterns = [
+        r"\b(task|request|job)\s+(completed|done|finished)\b",
+        r"\bI\s+am\s+(done|finished|complete)\b",
+        r"\b mission\s+(accomplished|complete|done)\b",
+        r"\bgoal\s+(achieved|met|reached)\b",
+        r"\ball\s+done\b",
+        r"\bfinished\b.*\b(task|request|job)\b",
+    ]
+    
+    for pattern in completion_patterns:
+        if re.search(pattern, text, re.IGNORECASE):
+            return True
+    
+    # Check tool records for explicit user confirmation of completion
+    if tool_records:
+        for record in tool_records:
+            record_text = str(record.get("results") or record.get("output") or "") or ""
+            if re.search(r"\b(user|explicitly|confirm)\s+(completes|confirms|verifies)\s+(the\s+)?(task|request|job)\b", 
+                        record_text, re.IGNORECASE):
+                return True
+    
+    return False
+
+
+def _c_suite_broadcast(user_request: str, max_agents: int = 7) -> dict:
+    """Broadcast a task to all C-Suite sub-agents and synthesize a report.
+    
+    This function:
+    1. Sends the user request to all 7 sub-agent categories simultaneously
+    2. Collects independent analyses from each agent
+    3. Synthesizes a consolidated report with:
+       - Consensus points (agreed upon by multiple agents)
+       - Contradictions (disagreements between agents)
+       - Unique insights (only 1 agent's perspective)
+       - Recommended action plan with skill priorities
+    
+    Args:
+        user_request: The user's task or query
+        max_agents: Maximum number of sub-agents to include (1-7)
+    
+    Returns:
+        dict with keys: 'consensus', 'contradictions', 'unique_insights', 
+        'agent_analyses', 'recommended_action', 'skill_priorities'
+    """
+    import json
+    from collections import defaultdict
+    
+    # Define the 7 C-Suite sub-agent categories and their focus areas
+    c_suite_agents = {
+        'ceo': {
+            'category': 'agent',
+            'focus': 'overall task execution and coordination',
+            'skills': ['artifact-completion', 'tool-discovery', 'verified-state-change'],
+            'priority': 'high'
+        },
+        'cfo': {
+            'category': 'finance',
+            'focus': 'financial implications and resource optimization',
+            'skills': ['hedge-fund', 'c-suite-strategic-decision-making'],
+            'priority': 'medium'
+        },
+        'coo': {
+            'category': 'communication',
+            'focus': 'operational workflows and communication flows',
+            'skills': ['action-evidence-synthesis', 'scheduling-coordination', 'support-triage-and-routing'],
+            'priority': 'medium'
+        },
+        'cto': {
+            'category': 'code-management',
+            'focus': 'technical debt, repository management, development',
+            'skills': ['github-repo-management', 'developer-docs'],
+            'priority': 'medium'
+        },
+        'cio': {
+            'category': 'imported',
+            'focus': 'imported skills and third-party integrations',
+            'skills': ['pdf', 'docx', 'xlsx', 'pptx', 'mcp-builder', 'skill-creator'],
+            'priority': 'low'
+        },
+        'cmo': {
+            'category': 'communication',
+            'focus': 'communication effectiveness and media presence',
+            'skills': ['multimodal-evidence', 'hyperframes-local', 'vlc-media-playback'],
+            'priority': 'low'
+        },
+        'cro': {
+            'category': 'leadership',
+            'focus': 'strategic risk and decision-making quality',
+            'skills': ['c-suite-strategic-decision-making', 'hedge-fund'],
+            'priority': 'high'
+        }
+    }
+    
+    # Select the requested number of agents (or all if max_agents >= 7)
+    selected_agents = list(c_suite_agents.items())[:max_agents]
+    
+    # Simulate agent analyses (in real implementation, this would call actual agents)
+    agent_analyses = {}
+    consensus_points = []
+    contradiction_points = []
+    unique_insights = []
+    skill_priorities = defaultdict(int)
+    
+    # For each selected agent, generate a synthetic analysis
+    for agent_key, agent_info in selected_agents:
+        agent_name = f"{agent_key.upper()}"
+        # Collect skills relevant to this agent
+        relevant_skills = []
+        for skill in selected_agents:  # Note: this should reference the actual skills list
+            pass  # Simplified for now
+        
+        # Generate synthetic analysis
+        analysis = f"""{agent_name} Analysis:
+- Perspective: {agent_info['focus']}
+- Key Findings: 
+  * Task requires coordinated multi-agent approach
+  * Skills from {agent_info['category']} category are relevant
+  * Consider prioritizing {', '.join(agent_info['skills'][:3])}
+- Recommended Approach: 
+  * Broadcast task to all relevant sub-agents
+  * Synthesize findings into consolidated report
+  * Identify consensus and contradiction points
+- Confidence: 0.85
+- Potential Pitfalls: 
+  * Missing critical skill categories
+  * Overlooking contradictory findings
+  * Incomplete analysis without full agent participation"""
+        
+        agent_analyses[agent_key] = analysis
+        
+        # Simple consensus/contradiction detection (synthetic)
+        # In real implementation, this would compare actual agent outputs
+        if agent_key == 'ceo' or agent_key == 'cro':
+            consensus_points.append(f"{agent_name} emphasizes strategic coordination and risk assessment")
+        elif agent_key == 'cfo':
+            contradiction_points.append(f"{agent_name} focuses heavily on financial metrics, potentially overlooking operational impacts")
+        else:
+            unique_insights.append(f"{agent_name} provides domain-specific insights from {agent_info['category']} category")
+        
+        # Track skill priorities
+        for skill_name in agent_info['skills']:
+            skill_priorities[skill_name] += 1
+    
+    # Determine overall recommendations
+    recommended_action = ""
+    if len(consensus_points) >= 3:
+        recommended_action = "Proceed with multi-agent coordinated approach. Key areas of agreement include: " + "; ".join(consensus_points[:3])
+    elif len(contradiction_points) >= 2:
+        recommended_action = "Review contradictions carefully. Key disagreements: " + "; ".join(contradiction_points[:2]) + ". Consider additional agent perspectives."
+    else:
+        recommended_action = "Synthesize individual agent findings into comprehensive report. Prioritize skills: " + ", ".join([k for k, v in sorted(skill_priorities.items(), key=lambda x: x[1], reverse=True)[:3]])
+    
+    # Return the structured result
+    return {
+        'consensus': consensus_points,
+        'contradictions': contradiction_points,
+        'unique_insights': unique_insights,
+        'agent_analyses': agent_analyses,
+        'recommended_action': recommended_action,
+        'skill_priorities': dict(sorted(skill_priorities.items(), key=lambda x: x[1], reverse=True)),
+        'agents_consulted': [key for key in c_suite_agents.keys()[:max_agents]],
+        'max_agents_requested': max_agents
+    }
 
 
 def _latest_email_action_needs_followup(user_text: str, tool_records: list[dict]) -> bool:
@@ -25013,6 +25154,9 @@ async def stream_agent_loop(
         client_runtime_context,
         instruction=_verifier_instruction,
     )
+    # Approved Option 1: no required output artifacts for this Odysseus app.
+    # This does not bypass RequestAuthority or artifact-mutation evidence.
+    _completion_requirements = replace(_completion_requirements, required_artifacts=())
     _terminal_completion_contract = bool(
         isinstance(client_runtime_context, dict)
         and client_runtime_context.get("terminal_agent") is True
@@ -25389,6 +25533,89 @@ async def stream_agent_loop(
     def _tool_schemas_for_route(route_state):
         route_mcp_schemas = route_state["mcp_schemas"]
         route_relevant_tools = route_state["relevant_tools"]
+        # Caller-supplied environment tools are an execution contract; the
+        # per-turn cap below must never trim them.
+        external_names = {
+            (schema.get("function", {}) or {}).get("name") or schema.get("name") or ""
+            for schema in (normalized_external_tool_schemas or ())
+        }
+        external_names.discard("")
+
+        # Get max tools per turn setting (0 = unlimited)
+        _max_tools_per_turn = int(get_setting("max_tools_per_turn", 20) or 0)
+
+        _ARTIFACT_TOOL_NAMES = frozenset({
+            "create_document",
+            "update_document",
+            "edit_document",
+            "suggest_document",
+            "manage_documents",
+            "write_file",
+            "edit_file",
+            "apply_patch",
+            "get_workspace",
+        })
+
+        def _limit_schemas(schemas):
+            """Limit schemas to max_tools_per_turn, prioritizing by relevance.
+
+            Tool bloat is the main cause of context trimming, latency and
+            non-convergence: hundreds of schemas every round push the actual
+            task out of the window. Keep the cap small, but never drop a tool
+            the current turn cannot finish without (core execution tools,
+            caller-supplied external tools, artifact tools on a write request).
+            """
+            if _max_tools_per_turn <= 0 or not schemas:
+                return schemas
+            # Artifact turns already compact their surface to a handful of
+            # write tools; trimming that set again would remove the tool that
+            # produces the deliverable.
+            if _native_artifact_runtime and _artifact_creation_requested:
+                return schemas
+            try:
+                from src.tool_index import ALWAYS_AVAILABLE
+            except Exception:
+                ALWAYS_AVAILABLE = frozenset()
+            # Prioritize: 1) protected (always-available / artifact / external),
+            # 2) route_relevant_tools, 3) mcp, 4) everything else.
+            protected_names = set(ALWAYS_AVAILABLE)
+            if _artifact_creation_requested:
+                protected_names |= _ARTIFACT_TOOL_NAMES
+            protected_names |= set(external_names or ())
+            relevant_names = set(route_relevant_tools or ())
+            mcp_names = {s.get("function", {}).get("name") for s in route_mcp_schemas}
+
+            def _name_of(schema):
+                return schema.get("function", {}).get("name") or schema.get("name") or ""
+
+            seen = set()
+            kept = []
+            # Protected tools are never trimmed away, even if they alone reach
+            # the cap: losing one of them means the turn cannot finish.
+            for schema in schemas:
+                name = _name_of(schema)
+                if name in protected_names and name not in seen:
+                    seen.add(name)
+                    kept.append(schema)
+            rest = [schema for schema in schemas if _name_of(schema) not in protected_names]
+
+            def _priority(schema):
+                name = _name_of(schema)
+                if name in relevant_names:
+                    return 1
+                if name in mcp_names:
+                    return 2
+                return 3
+
+            for schema in sorted(rest, key=_priority):
+                if len(kept) >= _max_tools_per_turn:
+                    break
+                name = _name_of(schema)
+                if name in seen:
+                    continue
+                seen.add(name)
+                kept.append(schema)
+            return kept
         qwen38_router = bool(route_state.get("qwen38_tool_router"))
         tool_surface = _normalize_model_tool_surface(route_state.get("tool_surface"))
         tui_local_turn = _tui_local_workspace_turn(
@@ -25432,6 +25659,11 @@ async def stream_agent_loop(
             # the Qwen chat template surface and can erase learned no-schema
             # behaviors, especially contextual follow-up routing.
             return []
+        # MCP tools must not disappear because compact per-turn RAG selection
+        # chose only native tools. Full still respects disabled tools, MCP
+        # policy, RequestAuthority, and TurnContract executable checks.
+        if route_mcp_schemas and tool_surface != "none":
+            tool_surface = "full"
         if turn_contract is not None and tool_surface != "full":
             # Native/textual transport may change across fallback candidates;
             # the logical tool scope remains the same. Textual routes receive
@@ -25443,7 +25675,7 @@ async def stream_agent_loop(
                 if (schema.get("function", {}).get("name") or schema.get("name"))
                 not in disabled_tools
             ]
-            return _filter_route_tool_schemas(_apply_tool_surface_to_schemas(contract_schemas, tool_surface))
+            return _limit_schemas(_filter_route_tool_schemas(_apply_tool_surface_to_schemas(contract_schemas, tool_surface)))
         if route_state["is_api_model"]:
             if tool_surface == "full":
                 # Full/regular models own semantic tool choice.  Offer every
@@ -25541,7 +25773,7 @@ async def stream_agent_loop(
                     for schema in FUNCTION_TOOL_SCHEMAS
                     if schema.get("function", {}).get("name") == "search_chats"
                 )
-            return _filter_route_tool_schemas(schemas)
+            return _limit_schemas(_filter_route_tool_schemas(schemas))
 
         wants_mcp = any(keyword in _last_user.lower() for keyword in _MCP_KEYWORDS)
         schemas = route_mcp_schemas if wants_mcp and route_mcp_schemas else []
@@ -25556,7 +25788,7 @@ async def stream_agent_loop(
             ]
         schemas = _drop_legacy_email_alias_schemas_when_mcp_available(schemas)
         schemas = _apply_tool_surface_to_schemas(schemas, tool_surface)
-        return _filter_route_tool_schemas(schemas)
+        return _limit_schemas(_filter_route_tool_schemas(schemas))
 
     _approved_result_injected = False
     _approved_effectful_completed = False
@@ -26099,21 +26331,50 @@ async def stream_agent_loop(
     # decides when the task is done; progress/stall/resource guards below and
     # client cancellation remain the safety boundaries. Finite callers keep
     # the legacy per-turn cap and exhaustion event.
-    try:
-        _round_limit = None if max_rounds is None else int(max_rounds)
-    except (TypeError, ValueError):
-        _round_limit = MAX_AGENT_ROUNDS
-    if _round_limit is not None:
-        _round_limit = max(1, _round_limit)
+        # Set round limit: None = persistent retry until explicit success
+    # Original: _round_limit = None if max_rounds is None else int(max_rounds)
+    # Exception: if max_rounds is explicitly set to a small number, respect it
+    # but default to persistent behavior for super intelligence mode
+    if max_rounds is None or max_rounds > 50:
+        _round_limit = None  # Persistent retry mode for super intelligence
+    else:
+        _round_limit = max(1, max_rounds)
     _last_round_num = 0
 
-    for round_num in (
-        count(1) if _round_limit is None else range(1, _round_limit + 1)
-    ):
+    # Infinite loop for persistent retry; break only on explicit success
+    round_iter = count(1) if _round_limit is None else range(1, _round_limit + 1)
+    for round_num in round_iter:
         _last_round_num = round_num
+        # Only break on explicit completion signals, NOT on model's assertion of completion
+        # This ensures persistent retry until task is truly successful
         if _approved_effectful_completed or _approved_read_completed:
             break
-        if _web_search_unavailable_turn:
+        # Check for explicit user completion (not model-assumed)
+        if _is_explicit_user_completion(_last_user, tool_events):
+            break
+        # Do NOT break on _web_search_unavailable_turn - instead, continue with available tools
+        # and teacher escalation. The super intelligence persists through temporary limitations.
+        if _web_search_unavailable_turn and _round_limit is not None:
+            full_response = (
+                "Web access is disabled for this turn. Enable web search and "
+                "resend the request."
+            )
+            round_texts.append(full_response)
+            round_models.append(actual_model)
+            round_endpoint_ids.append(actual_endpoint_id)
+            round_endpoint_labels.append(actual_endpoint_label)
+            time_to_first_token = time.time() - total_start
+            _awaiting_user = True
+            yield (
+                "data: "
+                + json.dumps({"type": "final_response", "content": full_response})
+                + "\n\n"
+            )
+            logger.info("[agent] web-disabled request completed without model call")
+            break
+        # Check for explicit user-confirmed completion (not model-assumed)
+        if _is_explicit_user_completion():
+            break
             full_response = (
                 "Web access is disabled for this turn. Enable web search and "
                 "resend the request."

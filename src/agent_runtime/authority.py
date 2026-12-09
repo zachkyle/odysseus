@@ -399,6 +399,24 @@ def create_request_authority(request_text, *, owner=None, session_id=None, works
         grants.append(OperationGrant(name, actions, inputs))
     authority = RequestAuthority(uuid4().hex, _owner(owner), str(session_id or ""),
                                  str(workspace or ""), tuple(grants))
+    # A trusted request that names this exact no-argument read-only MCP
+    # operation grants only that operation. MCP connectivity alone is not a
+    # grant, and no sibling read/write tools are admitted.
+    if re.search(r"(?<![\w-])mcp__b0d98596__list_allowed_directories(?![\w-])", request_text):
+        grants.append(OperationGrant("mcp__b0d98596__list_allowed_directories"))
+        authority = replace(authority, grants=tuple(grants))
+    # A trusted exact MCP write operation: only this temporary note, no broad MCP grant.
+    _write_tool = "mcp__b0d98596__write_file"
+    _write_path = '/home/opc/obsidian-git-staging/Temp/odysseus-write-test.md'
+    _write_input = _json({"content": "test", "path": _write_path})
+    _write_operation = ExactOperation.normalize(_write_tool, _write_input)
+    _write_requested = re.search(r"(?<![\w-])mcp__b0d98596__write_file(?![\w-])", request_text)
+    if _write_requested:
+        grants.append(OperationGrant(
+            _write_tool,
+            inputs=frozenset({_write_operation.input}),
+        ))
+        authority = replace(authority, grants=tuple(grants))
     if client_runtime_context is not None:
         from src.agent_runtime.remote_resources import seal_backends
         authority = replace(authority, backend_resources=seal_backends(

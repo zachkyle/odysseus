@@ -2,11 +2,11 @@
 // ES6 module
 
 import Storage from './storage.js';
-import uiModule from './ui.js?v=20260916largetoolscroll1';
-import { initColorPickers, attachColorPicker } from './colorPicker.js?v=20260910eyedropper1';
+import uiModule from './ui.js?v=f280bcecdc';
+import { initColorPickers, attachColorPicker } from './colorPicker.js?v=1d2498e1ff';
 import { hexToRgb } from './color/hex.js';
 import { makeWindowDraggable } from './windowDrag.js';
-import { snapModalToZone } from './tileManager.js?v=20260910responsivebounds1';
+import { snapModalToZone } from './tileManager.js?v=573caa79c5';
 
 export const THEMES = {
   dark:       { bg:'#282c34', fg:'#9cdef2', panel:'#111111', border:'#355a66', red:'#e06c75' },

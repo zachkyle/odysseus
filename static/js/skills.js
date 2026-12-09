@@ -5,7 +5,7 @@
 // content), publish/draft toggle, delete, and "run as slash" via the
 // /<skill-name> path.
 
-import uiModule from './ui.js?v=20260916largetoolscroll1';
+import uiModule from './ui.js?v=f280bcecdc';
 import * as spinnerModule from './spinner.js';
 import {
   bindMenuDismiss,
@@ -23,7 +23,7 @@ import {
   skillNeedsReview,
   skillSavedTurnsValue,
   skillsSummaryMetrics,
-} from './skillsMetrics.js?v=20260908autonomousskills1';
+} from './skillsMetrics.js?v=21a8409d8e';
 
 const API = window.location.origin;
 let skills = [];

@@ -12,6 +12,7 @@ import re
 import asyncio 
 from typing import Any, Dict, List, Optional, Set, Tuple
 from src.database import McpServer, SessionLocal
+from src.settings import get_setting
 
 from src.runtime_paths import get_app_root
 
@@ -163,6 +164,9 @@ class McpManager:
         self._stacks: Dict[str, Any] = {}
         # server_id -> background connect task (HTTP transport / OAuth)
         self._connect_tasks: Dict[str, Any] = {}
+        # server_id -> lock serializing HTTP/OAuth connects so a rotating
+        # OAuth refresh token can't be used twice concurrently.
+        self._connect_locks: Dict[str, asyncio.Lock] = {}
         # Built-in stdio owners keep their AsyncExitStack in the task that
         # entered it. AnyIO cancel scopes must be exited by that same task.
         self._owner_shutdown_events: Dict[str, asyncio.Event] = {}
@@ -372,11 +376,17 @@ class McpManager:
 
     async def _connect_http(self, server_id: str, name: str, url: str) -> bool:
         """Connect to a Streamable HTTP MCP server (with automatic OAuth)."""
+        lock = self._connect_locks.setdefault(server_id, asyncio.Lock())
+        async with lock:
+            return await self._connect_http_inner(server_id, name, url)
+
+    async def _connect_http_inner(self, server_id: str, name: str, url: str) -> bool:
+        """Connect to a Streamable HTTP MCP server (with automatic OAuth)."""
         try:
             from mcp import ClientSession
             from mcp.client.streamable_http import streamablehttp_client
             from contextlib import AsyncExitStack
-            from src.mcp_oauth import build_provider, clear_auth_url
+            from src.mcp_oauth import build_provider, clear_auth_url, ensure_fresh_tokens
 
             def _on_redirect(auth_url):
                 # Publish needs_auth the moment the URL is known, independent of
@@ -385,6 +395,14 @@ class McpManager:
                     "status": "needs_auth", "name": name, "transport": "http",
                     "auth_url": auth_url,
                 }
+
+            # Proactively refresh a stored OAuth access token before the SDK
+            # reads it; otherwise an expired token triggers full interactive
+            # re-authorization instead of a silent refresh.
+            try:
+                await ensure_fresh_tokens(server_id, url)
+            except Exception as e:
+                logger.warning(f"MCP OAuth proactive refresh failed for {name} ({server_id}): {e}")
 
             provider = build_provider(server_id, url, on_redirect=_on_redirect)
             stack = AsyncExitStack()
@@ -520,6 +538,14 @@ class McpManager:
 
         for attempt in range(1, attempts + 1):
             try:
+                # Slow stdio servers (e.g. cold-starting PowerShell.MCP)
+                # need more than 20s on first initialize. Configurable;
+                # retries + never-restart-per-attempt keep the process warm.
+                try:
+                    _timeout_s = float(get_setting("mcp_stdio_connect_timeout_seconds", 45) or 45)
+                except (TypeError, ValueError):
+                    _timeout_s = 45.0
+                _timeout = _timeout_s if srv.transport == "stdio" else 20.0
                 connected = await asyncio.wait_for(
                     self.connect_server(
                         server_id=srv.id,
@@ -530,7 +556,7 @@ class McpManager:
                         env=env,
                         url=srv.url,
                     ),
-                    timeout=20,
+                    timeout=_timeout,
                 )
                 if connected or attempt == attempts:
                     return connected

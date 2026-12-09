@@ -2,14 +2,14 @@
  * Gallery Module — photo backup + AI-generated image library.
  */
 
-import uiModule from './ui.js?v=20260916largetoolscroll1';
-import { loadPanel } from './panels.js?v=20260909movepicklayer1';
+import uiModule from './ui.js?v=f280bcecdc';
+import { loadPanel } from './panels.js?v=e11c139449';
 import spinnerModule from './spinner.js';
 import { makeWindowDraggable } from './windowDrag.js';
 import { bindMenuDismiss, dismissOrRemove } from './escMenuStack.js';
 import { topPortalZ } from './toolWindowZOrder.js';
 import sessionModule from './sessions.js';
-import fileHandlerModule from './fileHandler.js?v=20261125livelabels2';
+import fileHandlerModule from './fileHandler.js?v=40b24f6519';
 
 const API_BASE = window.location.origin;
 const ACTIVE_EDITOR_SESSION_KEY = 'odysseus-gallery-active-editor-v1';
@@ -2544,7 +2544,7 @@ export function openGallery() {
   if (visionLink) {
     visionLink.addEventListener('click', (e) => {
       e.preventDefault();
-      import('./settings.js?v=20260912writingstyle3').then(m => {
+      import('./settings.js?v=4876008f69').then(m => {
         m.open('ai');
         // The gallery modal gets a bumped z-index from modalManager; settings
         // opens with its lower static z-index and lands BEHIND it. Raise it above.

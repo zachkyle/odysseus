@@ -2,8 +2,8 @@
 // Extracted from sessions.js
 
 import { providerLogo, providerLabel } from './providers.js';
-import uiModule from './ui.js?v=20260916largetoolscroll1';
-import settingsModule from './settings.js?v=20260912writingstyle3';
+import uiModule from './ui.js?v=f280bcecdc';
+import settingsModule from './settings.js?v=4876008f69';
 import { sortModelObjects } from './modelSort.js';
 import spinnerModule from './spinner.js';
 

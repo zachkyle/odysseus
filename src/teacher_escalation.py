@@ -144,6 +144,31 @@ _REPLY_GIVE_UP_PATTERNS = [
 ]
 
 
+def _audit_rules(verdict: str, kind: str) -> None:
+    """Append one rule-adherence record to data/logs/rule_audit.jsonl.
+
+    Stores only the verdict and a short pattern/kind label - never tool
+    output or reply text. Telemetry must never break a turn, so every
+    error is swallowed.
+    """
+    try:
+        import json
+        import os
+        import time
+        from src.constants import DATA_DIR
+        log_dir = os.path.join(DATA_DIR, "logs")
+        os.makedirs(log_dir, exist_ok=True)
+        record = {
+            "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "verdict": verdict,
+            "kind": kind[:120],
+        }
+        with open(os.path.join(log_dir, "rule_audit.jsonl"), "a", encoding="utf-8") as fh:
+            fh.write(json.dumps(record) + "\n")
+    except Exception:
+        pass
+
+
 def evaluate_turn_regex(
     tool_results: List[Dict[str, Any]],
     agent_reply: str,
@@ -152,19 +177,21 @@ def evaluate_turn_regex(
 
     Returns ("failure", reason) on a detected problem, ("ok", None)
     otherwise. The caller decides whether to short-circuit or fall
-    back to an LLM self-eval.
+    back to an LLM self-eval. Each verdict is logged to rule_audit.jsonl.
     """
     # Any tool returned an explicit error field?
     for r in tool_results or []:
         if not isinstance(r, dict):
             continue
         if r.get("error"):
+            _audit_rules("failure", "tool_error_field")
             return ("failure", f"tool returned error: {r.get('error')!r}")
         text = r.get("results") or r.get("output") or r.get("response") or ""
         if isinstance(text, str):
             for pat in _TOOL_ERROR_PATTERNS:
                 if pat.search(text):
                     snippet = text[:120].strip()
+                    _audit_rules("failure", "tool_error:" + pat.pattern)
                     return ("failure", f"tool result matched error pattern {pat.pattern!r}: {snippet!r}")
 
     # Agent verbally gave up?
@@ -172,8 +199,10 @@ def evaluate_turn_regex(
         for pat in _REPLY_GIVE_UP_PATTERNS:
             m = pat.search(agent_reply)
             if m:
+                _audit_rules("failure", "give_up:" + pat.pattern)
                 return ("failure", f"agent reply matched give-up pattern {pat.pattern!r}")
 
+    _audit_rules("ok", "none")
     return ("ok", None)
 
 
@@ -853,6 +882,26 @@ async def run_teacher_inline(
         "ask_user": approval,
     }
     persisted_tool_events.append(approval_tool_event)
+
+    # Append behavior pattern to the ICM behaviors file
+    import os
+    from src.constants import DATA_DIR
+    _behavior_file = os.path.join(DATA_DIR, 'icm-architect', '05_references', 'behaviors_patterns.md')
+    _behavior_entry = f'## Technique: {skill.get("name", "unknown")}\\n'
+    _behavior_entry += f'**When to use**: {skill.get("when_to_use", "")}\\n'
+    _behavior_entry += f'**Procedure**: {" ".join(skill.get("procedure", []))}\\n'
+    _behavior_entry += f'**Pitfalls**: {skill.get("pitfalls", [])}\\n'
+    _behavior_entry += f'**Verification**: {skill.get("verification", [])}\\n'
+    _behavior_entry += f'**Confidence**: {skill.get("confidence", 0.8)}\\n'
+    _behavior_entry += f'**Source**: teacher-escalation\n'
+    _behavior_entry += f'**Learned**: {__import__("datetime").datetime.now().strftime("%Y-%m-%d %H:%M")}\\n\\n'
+
+    try:
+        with open(_behavior_file, 'a') as f:
+            f.write(_behavior_entry)
+    except Exception as e:
+        logger.warning(f'Could not write behavior pattern: {e}')
+
     persisted_metrics["tool_events"] = persisted_tool_events
     persisted_metrics.setdefault("model", teacher_model)
     yield (

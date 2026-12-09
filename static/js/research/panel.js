@@ -1,9 +1,9 @@
 /**
  * Deep Research side panel — open/close, form, job rendering, library.
  */
-import * as jobs from './jobs.js?v=20260910researcherrorpersist1';
-import themeModule from '../theme.js?v=20260911organsrain1';
-import createResearchSynapse from '../researchSynapse.js?v=20260910roundlabels2';
+import * as jobs from './jobs.js?v=b4a7d5103e';
+import themeModule from '../theme.js?v=d6a7052066';
+import createResearchSynapse from '../researchSynapse.js?v=045fbd000e';
 import spinnerModule from '../spinner.js';
 import { sortModelIds } from '../modelSort.js';
 import { searchProviderLogo } from '../searchProviderIcons.js';
