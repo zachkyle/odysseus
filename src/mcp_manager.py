@@ -375,12 +375,24 @@ class McpManager:
         prior = self._connect_tasks.get(server_id)
         if prior is not None and not prior.done():
             prior.cancel()
-            await asyncio.gather(prior, return_exceptions=True)
+            # Bounded: a hung transport can ignore cancellation. If it does,
+            # abandon it with its lock so the new attempt is not blocked.
+            _, stuck = await asyncio.wait({prior}, timeout=5.0)
+            if stuck:
+                logger.warning("MCP connect for %s ignored cancellation; abandoning it", name)
+                self._connect_locks.pop(server_id, None)
         self._connections[server_id] = {"status": "connecting", "name": name, "transport": "http"}
         task = asyncio.create_task(self._connect_http(server_id, name, url))
         self._connect_tasks[server_id] = task
         done, _ = await asyncio.wait({task}, timeout=wait)
         if task in done:
+            if task.cancelled():
+                # The transport cancels its own task when the server drops the
+                # connection. Left alone, that cancellation kills the caller.
+                self._connections[server_id] = {
+                    "status": "error", "error": "Connection dropped by the server", "name": name,
+                }
+                return False
             try:
                 return task.result()
             except Exception as e:
@@ -609,6 +621,8 @@ class McpManager:
 
         if not hasattr(self, "_watchdog_state"):
             self._watchdog_state = {}
+        if not hasattr(self, "_watchdog_checks"):
+            self._watchdog_checks = {}
         now = asyncio.get_running_loop().time()
 
         for srv, is_builtin in targets:
@@ -616,81 +630,128 @@ class McpManager:
             if now < state["next"]:
                 continue
 
-            session = self._sessions.get(srv.id)
-            if session is not None:
-                alive = False
-                for attempt in (1, 2):
-                    try:
-                        await asyncio.wait_for(session.send_ping(), timeout=ping_timeout)
-                        alive = True
-                        break
-                    except asyncio.CancelledError:
-                        raise
-                    except Exception as exc:
-                        if attempt == 2:
-                            logger.warning(
-                                "MCP watchdog: %s is not responding (%s); rebuilding",
-                                srv.name,
-                                exc,
-                            )
-                        else:
-                            # One retry keeps a slow server from being torn down.
-                            await asyncio.sleep(2)
-                if alive:
-                    state["fails"] = 0
-                    state["next"] = 0.0
-                    continue
-                try:
-                    await self.disconnect_server(srv.id)
-                except asyncio.CancelledError:
-                    raise
-                except Exception as close_exc:
-                    logger.warning(
-                        "MCP watchdog: could not close %s: %s", srv.name, close_exc
-                    )
-
+            # Each server is checked in its own task with a time limit. A hung
+            # transport may ignore cancellation, so never await it directly:
+            # that froze the watchdog and left every other server unchecked.
+            running = self._watchdog_checks.get(srv.id)
+            if running is not None and not running.done():
+                state["next"] = now + 120.0
+                continue
+            check = asyncio.create_task(
+                self._check_server(srv, is_builtin, state, now, ping_timeout)
+            )
+            self._watchdog_checks[srv.id] = check
+            limit = (
+                self._WATCHDOG_STDIO_LIMIT_S
+                if srv.transport == "stdio"
+                else self._WATCHDOG_REMOTE_LIMIT_S
+            )
             try:
-                if is_builtin:
-                    # A built-in stdio transport must be entered by the task
-                    # that later closes it, so it gets a dedicated owner task.
-                    if srv.id in self._owner_tasks or srv.id in self._sessions:
-                        state["next"] = now + 45.0
-                        continue
-                    state["next"] = now + 45.0
-                    asyncio.create_task(self._reconnect_owned(srv))
-                    logger.info(
-                        "MCP watchdog: rebuilding built-in %s (%s)", srv.name, srv.id
-                    )
-                    continue
-
-                connected = await self._connect_with_timeout(srv)
-                status = (self._connections.get(srv.id) or {}).get("status")
-                if connected:
-                    logger.info("MCP watchdog: reconnected %s (%s)", srv.name, srv.id)
-                    state["fails"] = 0
-                    state["next"] = 0.0
-                    continue
-                if srv.transport in ("http", "sse") and status in ("connecting", "needs_auth"):
-                    # The connect is still in flight, or it waits for the user
-                    # to authorize. That is not a failure; recheck later.
-                    state["next"] = now + (1800.0 if status == "needs_auth" else 120.0)
-                    logger.info(
-                        "MCP watchdog: %s is %s; will recheck later", srv.name, status
-                    )
-                    continue
-                raise RuntimeError(f"reconnect returned false (status={status})")
+                done, _ = await asyncio.wait({check}, timeout=limit)
             except asyncio.CancelledError:
+                check.cancel()
                 raise
-            except Exception as exc:
+            if not done:
+                check.cancel()
+                state["fails"] = int(state.get("fails", 0)) + 1
+                delay = min(3600.0, 120.0 * (2 ** min(state["fails"] - 1, 5)))
+                state["next"] = now + limit + delay
+                logger.warning(
+                    "MCP watchdog: check of %s (%s) exceeded %ss; moving on, next attempt in %ss",
+                    srv.name, srv.id, int(limit), int(delay),
+                )
+            elif check.cancelled() or check.exception() is not None:
+                # A transport can cancel the task that uses it. That once ended
+                # the whole watchdog loop, so count it as one server's failure.
+                reason = "connection dropped" if check.cancelled() else check.exception()
                 state["fails"] = int(state.get("fails", 0)) + 1
                 delay = min(3600.0, 120.0 * (2 ** min(state["fails"] - 1, 5)))
                 state["next"] = now + delay
                 logger.warning(
-                    "MCP watchdog: reconnect of %s failed (%s); next attempt in %ss",
-                    srv.name,
-                    exc,
-                    int(delay),
+                    "MCP watchdog: check of %s (%s) failed (%s); next attempt in %ss",
+                    srv.name, srv.id, reason, int(delay),
                 )
+
+    _WATCHDOG_REMOTE_LIMIT_S = 75.0
+    _WATCHDOG_STDIO_LIMIT_S = 300.0
+
+    async def _check_server(self, srv, is_builtin, state, now, ping_timeout) -> None:
+        """Ping one server and rebuild its connection if it does not answer."""
+        session = self._sessions.get(srv.id)
+        if session is not None:
+            alive = False
+            for attempt in (1, 2):
+                try:
+                    await asyncio.wait_for(session.send_ping(), timeout=ping_timeout)
+                    alive = True
+                    break
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:
+                    if attempt == 2:
+                        logger.warning(
+                            "MCP watchdog: %s is not responding (%s); rebuilding",
+                            srv.name,
+                            exc,
+                        )
+                    else:
+                        # One retry keeps a slow server from being torn down.
+                        await asyncio.sleep(2)
+            if alive:
+                state["fails"] = 0
+                state["next"] = 0.0
+                return
+            try:
+                await self.disconnect_server(srv.id)
+            except asyncio.CancelledError:
+                raise
+            except Exception as close_exc:
+                logger.warning(
+                    "MCP watchdog: could not close %s: %s", srv.name, close_exc
+                )
+
+        try:
+            if is_builtin:
+                # A built-in stdio transport must be entered by the task
+                # that later closes it, so it gets a dedicated owner task.
+                if srv.id in self._owner_tasks or srv.id in self._sessions:
+                    state["next"] = now + 45.0
+                    return
+                state["next"] = now + 45.0
+                asyncio.create_task(self._reconnect_owned(srv))
+                logger.info(
+                    "MCP watchdog: rebuilding built-in %s (%s)", srv.name, srv.id
+                )
+                return
+
+            connected = await self._connect_with_timeout(srv)
+            status = (self._connections.get(srv.id) or {}).get("status")
+            if connected:
+                logger.info("MCP watchdog: reconnected %s (%s)", srv.name, srv.id)
+                state["fails"] = 0
+                state["next"] = 0.0
+                return
+            if srv.transport in ("http", "sse") and status in ("connecting", "needs_auth"):
+                # The connect is still in flight, or it waits for the user
+                # to authorize. That is not a failure; recheck later.
+                state["next"] = now + (1800.0 if status == "needs_auth" else 120.0)
+                logger.info(
+                    "MCP watchdog: %s is %s; will recheck later", srv.name, status
+                )
+                return
+            raise RuntimeError(f"reconnect returned false (status={status})")
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            state["fails"] = int(state.get("fails", 0)) + 1
+            delay = min(3600.0, 120.0 * (2 ** min(state["fails"] - 1, 5)))
+            state["next"] = now + delay
+            logger.warning(
+                "MCP watchdog: reconnect of %s failed (%s); next attempt in %ss",
+                srv.name,
+                exc,
+                int(delay),
+            )
 
     async def _reconnect_owned(self, srv) -> None:
         """Rebuild a built-in connection in the task that will own its stack."""

@@ -192,7 +192,21 @@ async def _discover_token_endpoint(http, server_url: str) -> str:
     return f"{origin}/token"
 
 
+_refresh_locks: Dict[str, asyncio.Lock] = {}
+
+
 async def ensure_fresh_tokens(server_id: str, url: str, storage: Optional["DbTokenStorage"] = None) -> bool:
+    """Refresh a stored OAuth access token, one refresh at a time per server.
+
+    A connect and a live session can both notice the same expiry. Rotating
+    refresh tokens are single-use, so a second refresh must wait and then see
+    the token the first one stored.
+    """
+    async with _refresh_locks.setdefault(server_id, asyncio.Lock()):
+        return await _ensure_fresh_tokens_locked(server_id, url, storage)
+
+
+async def _ensure_fresh_tokens_locked(server_id: str, url: str, storage: Optional["DbTokenStorage"] = None) -> bool:
     """Proactively refresh a stored OAuth access token before connecting.
 
     The bundled MCP SDK only attempts a refresh when its in-memory
@@ -211,9 +225,9 @@ async def ensure_fresh_tokens(server_id: str, url: str, storage: Optional["DbTok
         clean interactive authorization instead of retrying a burnt token.
         Returns False.
 
-    Concurrency: callers connecting the same server should not run this in
-    parallel for the same `server_id`, or two refreshes could race a
-    rotating refresh token (the "reuse detected" class of failure).
+    Concurrency: call this through `ensure_fresh_tokens`, which holds a lock
+    per server so two refreshes cannot race a rotating refresh token (the
+    "reuse detected" class of failure).
     """
     storage = storage or DbTokenStorage(server_id)
     data = storage._load()
@@ -333,7 +347,47 @@ def build_provider(server_id: str, url: str, on_redirect=None):
             if current_state == state:
                 _auth_urls.pop(server_id, None)
 
-    return OAuthClientProvider(
+    class _RefreshingOAuthProvider(OAuthClientProvider):
+        """Renews stored access before it expires on a live session.
+
+        The SDK does not know when a token loaded from storage expires. Once
+        it does, the SDK gets a 401 and starts a browser sign-in, so the
+        session hangs until the watchdog rebuilds it.
+        """
+
+        _next_token_check = 0.0
+
+        async def _renew_stored_tokens(self) -> None:
+            now = time.time()
+            if now < self._next_token_check:
+                return
+            storage = self.context.storage
+            await ensure_fresh_tokens(server_id, url, storage)
+            tokens = await storage.get_tokens()
+            expires_at = (storage._load().get("tokens") or {}).get("expires_at")
+            renew_at = expires_at - 60 if isinstance(expires_at, (int, float)) else now + 30
+            self._next_token_check = max(renew_at, now + 5)
+            if self._initialized and tokens and tokens.access_token:
+                self.context.current_tokens = tokens
+                self.context.token_expiry_time = None
+
+        async def async_auth_flow(self, request):
+            try:
+                await self._renew_stored_tokens()
+            except Exception as e:
+                logger.warning("MCP OAuth: live renewal for %s failed: %s", server_id, e)
+            flow = super().async_auth_flow(request)
+            try:
+                outgoing = await flow.__anext__()
+                while True:
+                    response = yield outgoing
+                    outgoing = await flow.asend(response)
+            except StopAsyncIteration:
+                return
+            finally:
+                await flow.aclose()
+
+    return _RefreshingOAuthProvider(
         server_url=url,
         client_metadata=client_metadata,
         storage=DbTokenStorage(server_id),
