@@ -17,11 +17,13 @@ import httpx
 
 logger = logging.getLogger(__name__)
 
+# The app runs natively or in a container, so find its own folder.
+_APP_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 _FW_WORKER_PYTHON = os.environ.get(
     "ODYSSEUS_FW_PYTHON", "/opt/faster-whisper/venv/bin/python"
 )
 _FW_WORKER_SCRIPT = os.environ.get(
-    "ODYSSEUS_FW_WORKER", "/app/services/stt/faster_whisper_worker.py"
+    "ODYSSEUS_FW_WORKER", os.path.join(_APP_ROOT, "services/stt/faster_whisper_worker.py")
 )
 _FW_WORKER_MODEL = os.environ.get(
     "ODYSSEUS_FW_MODEL", "/opt/faster-whisper/tiny"
@@ -120,7 +122,7 @@ class FasterWhisperWorker:
             text=True,
             bufsize=1,
             close_fds=True,
-            cwd="/app",
+            cwd=_APP_ROOT,
             env=env,
         )
         self._ready_model = None
