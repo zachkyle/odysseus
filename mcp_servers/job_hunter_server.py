@@ -24,7 +24,9 @@ from mcp.types import Tool, TextContent
 server = Server("job-hunter")
 
 # Configuration
-BROWSER_PROFILE_DIR = os.environ.get("ODYSSEUS_BROWSER_PROFILE", "/home/opc/odysseus/data/browser-profile")
+BROWSER_PROFILE_DIR = os.path.join(
+    os.environ.get("ODYSSEUS_BROWSER_PROFILE", "/home/opc/odysseus/data/browser-profile"), "job-hunter")
+BROWSER_EXECUTABLE = os.environ.get("ODYSSEUS_BROWSER_EXECUTABLE", "/opt/google/chrome/chrome")
 PLAYWRIGHT_BROWSERS_PATH = os.environ.get("PLAYWRIGHT_BROWSERS_PATH", "/home/opc/odysseus/data/local/playwright-mcp-cache/browsers")
 
 # Store application state
@@ -165,29 +167,26 @@ async def call_tool(name: str, arguments: Dict[str, Any]) -> List[TextContent]:
         return [TextContent(type="text", text=f"Error in {name}: {str(e)}")]
 
 async def _get_browser_context():
-    """Create a persistent browser context with stealth settings"""
+    """Open the installed browser as itself: no automation hiding."""
     try:
         from playwright.async_api import async_playwright
-        from playwright_stealth import stealth_async
     except ImportError:
-        raise RuntimeError("playwright and playwright-stealth required. Install: pip install playwright playwright-stealth && playwright install chromium")
+        raise RuntimeError("playwright is required. Install it in the Odysseus venv: pip install playwright")
 
+    os.makedirs(BROWSER_PROFILE_DIR, exist_ok=True)
     playwright = await async_playwright().start()
-    browser = await playwright.chromium.launch_persistent_context(
-        user_data_dir=BROWSER_PROFILE_DIR,
-        headless=False,  # Must be visible for LinkedIn/job sites
-        args=[
-            "--disable-blink-features=AutomationControlled",
-            "--disable-features=IsolateOrigins,site-per-process",
-            "--disable-web-security",
-            "--no-first-run",
-            "--no-default-browser-check",
-        ],
-        user_agent="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-        viewport={"width": 1366, "height": 768},
-        locale="en-US",
-        timezone_id="America/Los_Angeles",
-    )
+    try:
+        browser = await playwright.chromium.launch_persistent_context(
+            user_data_dir=BROWSER_PROFILE_DIR,
+            executable_path=BROWSER_EXECUTABLE if os.path.exists(BROWSER_EXECUTABLE) else None,
+            headless=not os.environ.get("DISPLAY"),
+            args=["--no-first-run", "--no-default-browser-check"],
+            viewport={"width": 1366, "height": 768},
+            locale="en-US",
+        )
+    except Exception:
+        await playwright.stop()
+        raise
     return playwright, browser
 
 async def human_type(page, selector: str, text: str, delay_range=(50, 150)):
@@ -226,7 +225,6 @@ async def _scan_company_careers(args: Dict) -> List[TextContent]:
 
     playwright, browser = await _get_browser_context()
     page = await browser.new_page()
-    await stealth_async(page)
 
     try:
         await page.goto(company_url, wait_until="networkidle", timeout=60000)
@@ -320,7 +318,6 @@ async def _apply_to_job(args: Dict) -> List[TextContent]:
 
     playwright, browser = await _get_browser_context()
     page = await browser.new_page()
-    await stealth_async(page)
 
     try:
         await page.goto(job_url, wait_until="networkidle", timeout=60000)
@@ -420,7 +417,6 @@ async def _find_hiring_managers(args: Dict) -> List[TextContent]:
 
     playwright, browser = await _get_browser_context()
     page = await browser.new_page()
-    await stealth_async(page)
 
     try:
         # LinkedIn search URL
@@ -495,7 +491,6 @@ async def _send_linkedin_message(args: Dict) -> List[TextContent]:
 
     playwright, browser = await _get_browser_context()
     page = await browser.new_page()
-    await stealth_async(page)
 
     try:
         await page.goto(profile_url, wait_until="networkidle", timeout=60000)

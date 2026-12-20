@@ -26,7 +26,9 @@ from mcp.types import Tool, TextContent
 server = Server("grant-hunter")
 
 # Configuration
-BROWSER_PROFILE_DIR = os.environ.get("ODYSSEUS_BROWSER_PROFILE", "/home/opc/odysseus/data/browser-profile")
+BROWSER_PROFILE_DIR = os.path.join(
+    os.environ.get("ODYSSEUS_BROWSER_PROFILE", "/home/opc/odysseus/data/browser-profile"), "grant-hunter")
+BROWSER_EXECUTABLE = os.environ.get("ODYSSEUS_BROWSER_EXECUTABLE", "/opt/google/chrome/chrome")
 GRANTS_DOWNLOAD_DIR = Path(os.environ.get("GRANTS_DOWNLOAD_DIR", "/home/opc/odysseus/data/grants"))
 
 GRANTS_DOWNLOAD_DIR.mkdir(parents=True, exist_ok=True)
@@ -184,28 +186,27 @@ async def call_tool(name: str, arguments: Dict[str, Any]) -> List[TextContent]:
         return [TextContent(type="text", text=f"Error in {name}: {str(e)}")]
 
 async def _get_browser_context():
-    """Create a persistent browser context with stealth settings"""
+    """Open the installed browser as itself: no automation hiding."""
     try:
         from playwright.async_api import async_playwright
-        from playwright_stealth import stealth_async
     except ImportError:
-        raise RuntimeError("playwright and playwright-stealth required. Install: pip install playwright playwright-stealth && playwright install chromium")
+        raise RuntimeError("playwright is required. Install it in the Odysseus venv: pip install playwright")
 
+    os.makedirs(BROWSER_PROFILE_DIR, exist_ok=True)
     playwright = await async_playwright().start()
-    browser = await playwright.chromium.launch_persistent_context(
-        user_data_dir=BROWSER_PROFILE_DIR,
-        headless=False,
-        args=[
-            "--disable-blink-features=AutomationControlled",
-            "--disable-features=IsolateOrigins,site-per-process",
-            "--disable-web-security",
-        ],
-        user_agent="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-        viewport={"width": 1366, "height": 768},
-        locale="en-US",
-        timezone_id="America/Los_Angeles",
-        accept_downloads=True,
-    )
+    try:
+        browser = await playwright.chromium.launch_persistent_context(
+            user_data_dir=BROWSER_PROFILE_DIR,
+            executable_path=BROWSER_EXECUTABLE if os.path.exists(BROWSER_EXECUTABLE) else None,
+            headless=not os.environ.get("DISPLAY"),
+            args=["--no-first-run", "--no-default-browser-check"],
+            viewport={"width": 1366, "height": 768},
+            locale="en-US",
+            accept_downloads=True,
+        )
+    except Exception:
+        await playwright.stop()
+        raise
     return playwright, browser
 
 async def human_scroll(page, direction="down", steps=3):
@@ -220,136 +221,81 @@ async def human_scroll(page, direction="down", steps=3):
 # GRANTS.GOV SEARCH
 # ============================================================
 
-async def _search_grants_gov(args: Dict) -> List[TextContent]:
-    keywords = args["keywords"]
-    agencies = args.get("agencies", [])
-    eligibility = args.get("eligibility", [])
-    funding_types = args.get("funding_types", [])
-    deadline_after = args.get("deadline_after")
-    deadline_before = args.get("deadline_before")
-    funding_min = args.get("funding_min")
-    funding_max = args.get("funding_max")
-    opportunity_status = args.get("opportunity_status", "Posted")
-    limit = args.get("limit", 50)
+GRANTS_GOV_SEARCH_URL = "https://api.grants.gov/v1/api/search2"
 
-    playwright, browser = await _get_browser_context()
-    page = await browser.new_page()
-    await stealth_async(page)
 
+def _grants_date(value):
     try:
-        # Go to grants.gov search
-        await page.goto("https://www.grants.gov/search-grants.html", wait_until="networkidle", timeout=60000)
-        await human_scroll(page)
+        return datetime.strptime((value or "").strip(), "%m/%d/%Y")
+    except ValueError:
+        return None
 
-        # Fill keyword search
-        keyword_input = await page.query_selector("input[name='keyword'], input[id*='keyword'], input[placeholder*='keyword']")
-        if keyword_input:
-            await human_type(page, "input[name='keyword'], input[id*='keyword'], input[placeholder*='keyword']", " ".join(keywords))
 
-        # Apply filters via UI (simplified - would need more robust implementation)
-        # Note: grants.gov has complex AJAX filtering; this is a starting point
+async def _search_grants_gov(args: Dict) -> List[TextContent]:
+    """Search through the official Grants.gov API. It needs no browser or key."""
+    import html
+    import httpx
 
-        # Click search
-        search_btn = await page.query_selector("button:has-text('Search'), input[type='submit'][value*='Search']")
-        if search_btn:
-            await human_click(page, "button:has-text('Search'), input[type='submit'][value*='Search']")
-            await page.wait_for_load_state("networkidle", timeout=60000)
+    limit = max(1, min(int(args.get("limit", 50)), 200))
+    status = {"Posted": "posted", "Forecast": "forecasted", "Closed": "closed",
+              "Archived": "archived"}.get(args.get("opportunity_status", "Posted"), "posted")
+    agencies = [a.lower() for a in args.get("agencies", [])]
+    after = datetime.strptime(args["deadline_after"], "%Y-%m-%d") if args.get("deadline_after") else None
+    before = datetime.strptime(args["deadline_before"], "%Y-%m-%d") if args.get("deadline_before") else None
 
-        # Wait for results table
-        await page.wait_for_selector("table, .results-table, [data-testid='results-table']", timeout=30000)
-
-        # Extract results
-        results = []
-        rows = await page.query_selector_all("tbody tr, .result-row, [data-testid='result-row']")
-
-        for row in rows[:limit]:
-            try:
-                cells = await row.query_selector_all("td")
-                if len(cells) < 4:
-                    continue
-
-                # Typical grants.gov columns: Opportunity ID, Title, Agency, Status, Posted Date, Close Date, Amount
-                opp_id = await cells[0].inner_text()
-                title = await cells[1].inner_text()
-                agency = await cells[2].inner_text()
-                status = await cells[3].inner_text() if len(cells) > 3 else ""
-
-                # Get detail link
-                detail_link = await cells[1].query_selector("a")
-                detail_url = await detail_link.get_attribute("href") if detail_link else ""
-
-                # Extract more data from additional cells if available
-                posted_date = await cells[4].inner_text() if len(cells) > 4 else ""
-                close_date = await cells[5].inner_text() if len(cells) > 5 else ""
-                amount = await cells[6].inner_text() if len(cells) > 6 else ""
-
-                # Filter by criteria
-                if deadline_after and close_date:
-                    try:
-                        close_dt = datetime.strptime(close_date.strip(), "%m/%d/%Y")
-                        if close_dt < datetime.strptime(deadline_after, "%Y-%m-%d"):
-                            continue
-                    except Exception:
-                        pass
-
-                if deadline_before and close_date:
-                    try:
-                        close_dt = datetime.strptime(close_date.strip(), "%m/%d/%Y")
-                        if close_dt > datetime.strptime(deadline_before, "%Y-%m-%d"):
-                            continue
-                    except Exception:
-                        pass
-
-                if agencies and not any(a.lower() in agency.lower() for a in agencies):
-                    continue
-
-                results.append({
-                    "opportunity_id": opp_id.strip(),
-                    "title": title.strip(),
-                    "agency": agency.strip(),
-                    "status": status.strip(),
-                    "posted_date": posted_date.strip(),
-                    "close_date": close_date.strip(),
-                    "amount": amount.strip(),
-                    "detail_url": detail_url if detail_url.startswith("http") else f"https://www.grants.gov{detail_url}",
+    results, start, total = [], 0, 0
+    try:
+        async with httpx.AsyncClient(timeout=30) as http:
+            while len(results) < limit and start < 1000:
+                response = await http.post(GRANTS_GOV_SEARCH_URL, json={
+                    "keyword": " ".join(args["keywords"]), "oppStatuses": status,
+                    "rows": 100, "startRecordNum": start,
                 })
-            except Exception:
-                continue
-
-        # Try pagination
-        for page_num in range(2, 6):  # Max 5 pages
-            next_btn = await page.query_selector("a:has-text('Next'), button:has-text('Next'), [aria-label='Next page']")
-            if not next_btn or not await next_btn.is_enabled():
-                break
-            await human_click(page, "a:has-text('Next'), button:has-text('Next'), [aria-label='Next page']")
-            await page.wait_for_load_state("networkidle")
-            await human_scroll(page)
-
-            rows = await page.query_selector_all("tbody tr, .result-row, [data-testid='result-row']")
-            for row in rows[:limit - len(results)]:
-                # ... same extraction logic
-                pass
-
-        await browser.close()
-        await playwright.stop()
-
-        return [TextContent(type="text", text=json.dumps({
-            "search_criteria": args,
-            "results_found": len(results),
-            "results": results[:limit],
-        }, indent=2))]
-
+                response.raise_for_status()
+                body = response.json()
+                if body.get("errorcode"):
+                    raise RuntimeError(body.get("msg") or "Grants.gov returned an error")
+                data = body.get("data") or {}
+                total = data.get("hitCount", 0)
+                hits = data.get("oppHits") or []
+                for hit in hits:
+                    agency = "%s %s" % (hit.get("agencyCode") or "", hit.get("agency") or "")
+                    closes = _grants_date(hit.get("closeDate"))
+                    if agencies and not any(a in agency.lower() for a in agencies):
+                        continue
+                    if after and closes and closes < after:
+                        continue
+                    if before and closes and closes > before:
+                        continue
+                    results.append({
+                        "opportunity_id": hit.get("number"),
+                        "title": html.unescape(hit.get("title") or ""),
+                        "agency": hit.get("agency"),
+                        "status": hit.get("oppStatus"),
+                        "posted_date": hit.get("openDate"),
+                        "close_date": hit.get("closeDate"),
+                        "detail_url": "https://www.grants.gov/search-results-detail/%s" % hit.get("id"),
+                    })
+                start += 100
+                if not hits or start >= total:
+                    break
     except Exception as e:
-        await browser.close()
-        await playwright.stop()
-        return [TextContent(type="text", text=f"Error searching grants.gov: {str(e)}")]
+        return [TextContent(type="text", text=f"Error searching grants.gov: {type(e).__name__}: {e}")]
+
+    ignored = [k for k in ("eligibility", "funding_types", "funding_min", "funding_max") if args.get(k)]
+    return [TextContent(type="text", text=json.dumps({
+        "search_criteria": args,
+        "total_matches": total,
+        "results_found": len(results[:limit]),
+        "filters_not_applied": ignored,
+        "results": results[:limit],
+    }, indent=2))]
 
 async def _get_grant_details(args: Dict) -> List[TextContent]:
     opportunity_id = args["opportunity_id"]
 
     playwright, browser = await _get_browser_context()
     page = await browser.new_page()
-    await stealth_async(page)
 
     try:
         # Grant detail URL pattern
@@ -399,7 +345,6 @@ async def _download_grant_package(args: Dict) -> List[TextContent]:
 
     playwright, browser = await _get_browser_context()
     page = await browser.new_page()
-    await stealth_async(page)
 
     try:
         # Get download URL from detail page first
