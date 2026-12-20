@@ -37,7 +37,7 @@ async def list_tools() -> List[Tool]:
     return [
         Tool(
             name="scan_company_careers",
-            description="Scan a company's career page for open positions matching criteria",
+            description="List a company's open jobs from its careers page, filtered by role keywords and location. Uses public Greenhouse, Lever and Ashby feeds when available. Search only.",
             inputSchema={
                 "type": "object",
                 "properties": {
@@ -223,6 +223,12 @@ async def _scan_company_careers(args: Dict) -> List[TextContent]:
     locations = args.get("locations", [])
     max_pages = args.get("max_pages", 5)
 
+    # Public job-board feeds give exact titles, places and dates, with no browser.
+    from mcp_servers import job_feeds
+    feed = await job_feeds.search(company_url, keywords, locations)
+    if feed is not None:
+        return [TextContent(type="text", text=json.dumps(feed, indent=2))]
+
     playwright, browser = await _get_browser_context()
     page = await browser.new_page()
 
@@ -302,6 +308,8 @@ async def _scan_company_careers(args: Dict) -> List[TextContent]:
 
         return [TextContent(type="text", text=json.dumps({
             "company_url": company_url,
+            "source": "page scan",
+            "note": "No public job feed found. These are links from the page and may not all be jobs.",
             "jobs_found": len(unique_jobs),
             "jobs": unique_jobs[:50],  # Limit response size
         }, indent=2))]
