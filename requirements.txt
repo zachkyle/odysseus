@@ -20,6 +20,10 @@ pdfplumber==0.11.11
 beautifulsoup4==4.15.0
 charset-normalizer==3.5.3
 numpy==2.5.5
+# DataFrame support for tool data processing (PDF table rows, email scans,
+# model search, tabular output). Import lazily inside a tool so startup and
+# unrelated tools do not pay the import cost.
+pandas==3.1.2
 # Vector store + local embeddings for RAG, semantic memory, and tool
 # selection. Used on core agent paths, so installed by default — the app
 # still degrades to keyword fallback if they're ever missing.

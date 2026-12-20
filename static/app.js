@@ -181,7 +181,7 @@ function initRailHoverLabels() {
     'rail-cookbook': 'Cookbook',
     'rail-research': 'Research',
     'rail-phone': 'Phone Sensors',
-    'rail-myyt': 'My YouTube',
+    'rail-myyt': 'Videos',
     'rail-rtlsdr': 'RTL-SDR',
     'rail-email': 'Email',
     'rail-gallery': 'Gallery',
@@ -1613,11 +1613,11 @@ function initializeEventListeners() {
     modal.innerHTML = `
       <div class="modal-content">
         <div class="modal-header">
-          <h4>My YouTube</h4>
+          <h4>Videos</h4>
           <button class="modal-close" id="myyt-close" type="button">&times;</button>
         </div>
         <div class="modal-body">
-          <iframe id="myyt-frame" title="my-yt local YouTube frontend" src="https://prototype-instance.tail44acb4.ts.net:9000/" referrerpolicy="no-referrer" allow="autoplay; fullscreen; encrypted-media"></iframe>
+          <iframe id="myyt-frame" title="Videos - ad-free YouTube viewer" src="https://prototype-instance.tail44acb4.ts.net:9000/" referrerpolicy="no-referrer" allow="autoplay; fullscreen; encrypted-media"></iframe>
         </div>
       </div>
     `;

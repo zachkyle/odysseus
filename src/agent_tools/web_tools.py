@@ -2024,6 +2024,9 @@ class YouTubeTool:
             init_youtube()
             transcript_data = await extract_transcript_async(url, video_id)
             if not transcript_data.get("success"):
+                fallback = await self._audio_transcript_fallback(url, video_id, ctx)
+                if fallback is not None:
+                    return fallback
                 return {
                     "error": f"youtube_tool transcript: {transcript_data.get('error') or 'transcript unavailable'}",
                     "exit_code": 1,
@@ -2128,6 +2131,131 @@ class YouTubeTool:
             lines.append(str(data.get("transcript") or ""))
         output = "\n".join(lines)
         return output[:MAX_OUTPUT_CHARS] + ("\n\n[...truncated]" if len(output) > MAX_OUTPUT_CHARS else "")
+
+    # Bounded local fallback for videos whose caption track is missing or
+    # blocked. Audio is downloaded to the workspace, transcribed, then deleted.
+    _STT_MAX_SECONDS = 1800
+    _STT_MAX_AUDIO_BYTES = 150 * 1024 * 1024
+
+    @staticmethod
+    def _youtube_stt_model() -> str:
+        explicit = str(os.environ.get("ODYSSEUS_YOUTUBE_STT_MODEL") or "").strip()
+        if explicit:
+            return explicit
+        from src.constants import DATA_DIR
+
+        pinned = Path(DATA_DIR) / "huggingface" / "whisper-base-pinned-20261125"
+        return str(pinned) if (pinned / "model.bin").is_file() else "base"
+
+    @staticmethod
+    def _ytdlp_binary() -> str:
+        binary = shutil.which("yt-dlp")
+        if binary:
+            return binary
+        venv_binary = os.path.join(os.path.dirname(sys.executable), "yt-dlp")
+        return venv_binary if os.path.exists(venv_binary) else ""
+
+    async def _download_youtube_audio(self, url: str, target_dir: Path) -> tuple[Path | None, str]:
+        binary = self._ytdlp_binary()
+        if not binary:
+            return None, "yt-dlp not installed"
+        cmd = [
+            binary, "--no-playlist", "--no-warnings", "--no-progress",
+            "--max-filesize", str(self._STT_MAX_AUDIO_BYTES),
+            "-f", "bestaudio/best",
+            "-o", str(target_dir / "audio.%(ext)s"),
+            url,
+        ]
+        proc = None
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                *cmd,
+                stdout=asyncio.subprocess.DEVNULL,
+                stderr=asyncio.subprocess.PIPE,
+            )
+            _, stderr = await asyncio.wait_for(proc.communicate(), timeout=180)
+        except asyncio.TimeoutError:
+            if proc is not None:
+                with contextlib.suppress(Exception):
+                    proc.kill()
+                    await proc.wait()
+            return None, "audio download timed out after 180s"
+        except Exception as exc:
+            return None, f"{type(exc).__name__}: {exc}"
+        if proc.returncode != 0:
+            detail = stderr.decode("utf-8", errors="replace").strip()[:300]
+            return None, detail or f"yt-dlp exited {proc.returncode}"
+        files = [p for p in target_dir.glob("audio.*") if p.is_file() and p.suffix != ".part"]
+        if not files:
+            return None, "yt-dlp did not produce an audio file"
+        return max(files, key=lambda p: p.stat().st_size), ""
+
+    async def _audio_transcript_fallback(self, url: str, video_id: str, ctx: dict):
+        """Transcribe locally when YouTube has no usable caption track.
+
+        Returns a tool result, or None when the fallback is disabled or there
+        is no active workspace to work in.
+        """
+        disabled = str(os.environ.get("ODYSSEUS_YOUTUBE_STT_FALLBACK", "1")).strip().lower()
+        if disabled in {"0", "false", "off", "no"}:
+            return None
+        from src.tool_execution import get_active_workspace
+
+        workspace_raw = get_active_workspace()
+        if not workspace_raw:
+            return None
+        workspace = Path(str(workspace_raw)).resolve()
+        audio_dir = workspace / ".odysseus" / "youtube-audio" / f"{video_id}-{uuid.uuid4().hex[:8]}"
+        audio_dir.mkdir(parents=True, exist_ok=True)
+        try:
+            duration = None
+            metadata = await self._ytdlp_json(url, timeout=30)
+            if metadata.get("success"):
+                raw_duration = metadata["data"].get("duration")
+                if isinstance(raw_duration, (int, float)) and raw_duration > 0:
+                    duration = float(raw_duration)
+            end = float(self._STT_MAX_SECONDS) if duration is not None and duration > self._STT_MAX_SECONDS else None
+            audio_path, download_error = await self._download_youtube_audio(url, audio_dir)
+            if audio_path is None:
+                return {
+                    "error": f"youtube_tool transcript: captions unavailable; audio fallback failed: {download_error}",
+                    "exit_code": 1,
+                    "untrusted_content": True,
+                }
+            from src.agent_tools.media_tools import TranscribeMediaTool
+
+            stt_args: dict[str, Any] = {"path": str(audio_path), "model": self._youtube_stt_model()}
+            if end is not None:
+                stt_args["end"] = end
+            try:
+                result = await TranscribeMediaTool().execute(json.dumps(stt_args), ctx)
+            except Exception as exc:
+                result = {"error": f"{type(exc).__name__}: {exc}", "exit_code": 1}
+            if result.get("exit_code") != 0:
+                return {
+                    "error": (
+                        "youtube_tool transcript: captions unavailable; "
+                        f"audio transcription failed: {result.get('error')}"
+                    ),
+                    "exit_code": 1,
+                    "untrusted_content": True,
+                }
+            lines = [
+                f"YouTube transcript for {url} (from local audio transcription)",
+                f"Video ID: {video_id}",
+                f"Language: {result.get('language') or 'unknown'}",
+            ]
+            if end is not None:
+                lines.append(f"Scope: first {int(end // 60)} minutes of the video.")
+            lines += ["", str(result.get("transcript") or "").strip()]
+            output = "\n".join(lines)
+            return {
+                "output": output[:MAX_OUTPUT_CHARS] + ("\n\n[...truncated]" if len(output) > MAX_OUTPUT_CHARS else ""),
+                "exit_code": 0,
+                "untrusted_content": True,
+            }
+        finally:
+            shutil.rmtree(audio_dir, ignore_errors=True)
 
     async def _metadata(self, url: str) -> dict:
         result = await self._ytdlp_json(url, timeout=30)

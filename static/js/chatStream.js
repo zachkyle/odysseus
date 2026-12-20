@@ -246,7 +246,7 @@ export function handleUIControl(uiData) {
           if (fn) fn();
         }).catch(function(){});
       } else if (panel === 'librarian') {
-        import('./librarian.js?v=c4adb43b09').then(function(mod) {
+        import('./librarian.js?v=15848eb166').then(function(mod) {
           var fn = mod.openLibrarian;
           if (fn) fn();
         }).catch(function(){});

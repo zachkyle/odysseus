@@ -106,6 +106,8 @@ Search owns Open Graph image extraction for fetched pages. Research owns promoti
 
 YouTube transcript and comment content is search-like external context. URL parsing covers common watch, mobile/music, embed, `/v/`, shorts, live, and `youtu.be` forms and must tolerate non-string input.
 
+When a caption track is unavailable, `youtube_tool` falls back to bounded local transcription. yt-dlp downloads the audio into the active workspace, `transcribe_media` decodes it with faster-whisper, and the audio is deleted afterwards. The fallback covers at most the first 30 minutes, uses the pinned local model under `DATA_DIR/huggingface` when present, and is disabled with `ODYSSEUS_YOUTUBE_STT_FALLBACK=0`.
+
 ## Compatibility State
 
 `src/search/core.py`, `src/search/providers.py`, `src/search/ranking.py`, `src/search/cache.py`, `src/search/content.py`, `src/search/query.py`, and `src/search/analytics.py` are compatibility shims or module aliases around `services.search`. Ranking helpers exposed through `src.search.ranking` include recency scoring, result ranking, naive-UTC handling, `_SPORTS_HINT_RE`, and age formats.

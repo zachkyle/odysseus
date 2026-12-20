@@ -227,6 +227,7 @@ Requirements:
 - Synthesize and analyze the information — explain WHY things matter, draw comparisons, provide context
 - Include specific data points, numbers, and statistics from the evidence
 - Include source URLs as inline citations [like this](url)
+- If the evidence includes a YouTube video that is relevant to the question, add a short "Videos to watch" subsection with the video title and its watch URL
 - Note where sources agree and where they disagree
 - Prefer primary/official evidence over commercial, community, or roundup sources
 - If evidence is weak, missing, or only secondary, say that directly instead of filling gaps with guesses
@@ -1268,6 +1269,52 @@ class DeepResearcher:
             self._record_navigation("web_search", query=query, status="error", error=str(e))
             raise
 
+    @staticmethod
+    def _is_youtube_url(url: str) -> bool:
+        from services.youtube.youtube_handler import is_youtube_url
+
+        return is_youtube_url(url)
+
+    async def _youtube_page(self, url: str, title: str) -> ResearchPage:
+        """Read a YouTube video as a transcript and keep its watch link.
+
+        The player page is JavaScript-heavy, so a normal fetch yields little.
+        The transcript is the useful evidence. The watch URL is kept even when
+        no transcript is available, so the answer can still offer the video.
+        """
+        from services.youtube.youtube_handler import (
+            extract_transcript_async,
+            extract_youtube_id,
+            init_youtube,
+        )
+
+        video_id = extract_youtube_id(url)
+        display = title or (f"YouTube video {video_id}" if video_id else "YouTube video")
+        if not video_id:
+            return ResearchPage(url=url, title=display, success=False, error="invalid YouTube URL")
+        init_youtube()
+        try:
+            transcript = await extract_transcript_async(url, video_id, max_retries=1)
+        except Exception as exc:
+            transcript = {"success": False, "error": str(exc)}
+        watch = f"Watch link: {url}"
+        if transcript.get("success"):
+            body = str(transcript.get("transcript") or "")
+            content = (
+                f"{display}\n{watch}\n"
+                "The transcript of this YouTube video is below. If the video is relevant "
+                f"to the goal, mention it and include the link {url} so the user can watch it.\n\n"
+                f"YouTube transcript:\n{body}"
+            )
+        else:
+            content = (
+                f"{display}\n{watch}\n"
+                "No transcript could be retrieved for this YouTube video. Judge it only by "
+                "its title. If the title is relevant to the goal, offer the link so the user "
+                "can watch it. Do not claim what the video says."
+            )
+        return ResearchPage(url=url, title=display, content=content, success=True, retrieval="youtube")
+
     async def _fetch_and_extract(self, url: str, question: str,
                                  title: str, *, prefer_browser: bool = False) -> Optional[Dict]:
         """Fetch a URL's content and use LLM to extract relevant info."""
@@ -1285,7 +1332,10 @@ class DeepResearcher:
 
         page: ResearchPage
         requested_tool = "browser_read" if prefer_browser else "web_fetch"
-        if prefer_browser:
+        if self._is_youtube_url(url):
+            requested_tool = "youtube_tool"
+            page = await self._youtube_page(url, title)
+        elif prefer_browser:
             page = await navigator.browser_read(url)
         else:
             page = await navigator.fetch(url, timeout=10)

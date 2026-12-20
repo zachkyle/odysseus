@@ -124,6 +124,7 @@ BUILTIN_TOOL_DESCRIPTIONS: Dict[str, str] = {
     "extract_text": "Extract exact visible text, confidence, and pixel centers from a local workspace image with Odysseus local OCR. Use for screenshots, scans, labels, numbers, receipts, and text-location tasks; use inspect_media for general visual understanding.",
     "transcribe_media": "Transcribe dialogue, narration, names, and spoken timing from a local audio or video file with Odysseus local Whisper. Returns [START --> END] TEXT segments and always persists them to a workspace text file. For a named chapter, question, scene, or topic, locate its boundaries and restrict filtering to that interval. This handles audio speech; combine with inspect_media for audiovisual tasks or visually burned-in subtitles.",
     "read_file": "Read a file from disk and return its contents. View source code, config files, logs. Supports an optional line range (offset/limit) for large files.",
+    "data_summary": "Profile, query, chart, join or export a local tabular data file with pandas. Reads CSV/TSV/JSON/JSONL (Excel/Parquet when the optional packages exist). action='profile' returns shape, column quality, numeric summary, correlations, findings and recommendations. action='query' does group-by/aggregate/filter/sort/top-N without executing code. action='chart' returns an SVG bar/line/histogram. action='join' merges two local tables on shared keys and reports match quality. action='export' returns CSV or Markdown text to save with write_file. Use for 'analyze this CSV/dataset/extract', 'summarize the data', 'what is in this file', or follow-up questions about a column. Download remote data first with web_fetch or bash.",
     "grep": "Search file CONTENTS for a regex across a directory tree (ripgrep-backed, honours .gitignore). Returns file:line:match. Use to find where code/symbols/strings live — prefer over bash grep.",
     "glob": "Find FILES by glob pattern (e.g. '**/*.py'), newest first. Use to locate files by name/extension — prefer over bash find/ls.",
     "ls": "List a directory's entries (folders then files with sizes). Use to see what's in a folder — prefer over bash ls.",
@@ -434,6 +435,11 @@ class ToolIndex:
             {"host_shell"},
         frozenset({"youtube", "youtu.be", "yt", "video comments", "youtube comments", "transcript"}):
             {"youtube_tool", "web_search", "web_fetch", "private_browser"},
+        # Tabular data analysis: profiling, statistics and grouped queries.
+        frozenset({"csv", "tsv", "jsonl", "dataset", "dataframe", "data analysis",
+                   "analyze data", "analyse data", "analyze the data", "column stats",
+                   "summary statistics", "correlation", "group by", "aggregate"}):
+            {"data_summary", "read_file"},
         frozenset({"local video", "video file", "watch this video", "movie clip", "video.mp4", "video.webm", "inspect image"}):
             {"inspect_media"},
         frozenset({"note", "todo", "reminder", "remind", "checklist", "remember to"}):

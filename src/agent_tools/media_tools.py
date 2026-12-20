@@ -200,6 +200,28 @@ def _resolve_media_path(raw_path: str, *, tool_name: str = "inspect_media") -> P
     )
 
 
+def _local_stt_model_path(raw: str) -> str | None:
+    """Return a confined local faster-whisper model directory, or None.
+
+    Only service-owned snapshots under ``DATA_DIR/huggingface`` are accepted.
+    The ``model`` argument must not become an arbitrary filesystem read.
+    """
+    value = str(raw or "").strip()
+    if not value:
+        return None
+    from src.constants import DATA_DIR
+
+    root = (Path(DATA_DIR) / "huggingface").resolve()
+    try:
+        candidate = Path(value).expanduser().resolve()
+        candidate.relative_to(root)
+    except (OSError, ValueError):
+        return None
+    if not (candidate / "model.bin").is_file():
+        return None
+    return str(candidate)
+
+
 def _run(command: list[str], timeout: int = 60) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         command,
@@ -2198,7 +2220,16 @@ class TranscribeMediaTool:
         else:
             model_name = "base"
         if model_name not in {"tiny", "base", "small"}:
-            return {"error": "transcribe_media model must be tiny, base, or small", "exit_code": 1}
+            local_model = _local_stt_model_path(model_name)
+            if local_model is None:
+                return {
+                    "error": (
+                        "transcribe_media model must be tiny, base, or small, "
+                        "or a local model directory under the data directory"
+                    ),
+                    "exit_code": 1,
+                }
+            model_name = local_model
 
         if output_path is None:
             from src.tool_execution import get_active_workspace

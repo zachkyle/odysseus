@@ -494,7 +494,7 @@ FUNCTION_TOOL_SCHEMAS = [
         "type": "function",
         "function": {
             "name": "youtube_tool",
-            "description": "Read YouTube-specific data without fighting the JS UI. Use for YouTube video comments, transcripts, metadata, or latest video from a channel. For general web lookup use web_search; for interacting with the visible site use private_browser.",
+            "description": "Read YouTube-specific data without fighting the JS UI. Use for YouTube video comments, transcripts, metadata, or latest video from a channel. When a caption track is unavailable, transcript requests fall back to bounded local audio transcription. For general web lookup use web_search; for interacting with the visible site use private_browser.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -521,6 +521,45 @@ FUNCTION_TOOL_SCHEMAS = [
                     "path": {"type": "string", "description": "File path to read"},
                     "offset": {"type": "integer", "description": "1-based line to start reading from (optional)"},
                     "limit": {"type": "integer", "description": "Max number of lines to read from offset (optional)"}
+                },
+                "required": ["path"]
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "data_summary",
+            "description": "Profile, query, chart, join or export a local tabular data file (CSV/TSV, JSON/JSONL; Excel and Parquet when their optional packages are installed). action='profile' returns shape, per-column quality, numeric summary, correlations, findings and concrete recommendations. action='query' runs a structured group-by/aggregate/filter/sort/top-N. action='chart' returns an SVG bar/line/histogram chart. action='join' merges two local tables on shared keys and reports match quality. action='export' returns CSV or Markdown text to save with write_file. Use for 'analyze this dataset/CSV/extract', 'summarize the data', 'what does this file contain', or a follow-up question about a column. It reads local files only: download remote data first with web_fetch, an email attachment, or bash.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string", "description": "Local data file path (workspace-confined)"},
+                    "action": {"type": "string", "enum": ["profile", "query", "chart", "join", "export"], "description": "profile (default), query, chart, join or export"},
+                    "focus": {"type": "string", "description": "Column name or topic to emphasize (profile)"},
+                    "max_rows": {"type": "integer", "description": "Rows to load (default 50000, max 500000)"},
+                    "sheet": {"type": "string", "description": "Excel sheet name (optional)"},
+                    "sep": {"type": "string", "description": "Delimiter override for delimited text (optional)"},
+                    "sample": {"type": "integer", "description": "Preview rows in the profile or join (0-10, default 3)"},
+                    "group_by": {"type": "string", "description": "Column to group by (query/export)"},
+                    "agg": {"type": "object", "description": "Aggregate map column -> sum|mean|median|min|max|count|std|nunique (query/export)"},
+                    "where": {"type": "array", "items": {"type": "object"}, "description": "ANDed filters [{column, op, value}] with op ==, !=, >, >=, <, <=, contains, in, notna, isna (query/export)"},
+                    "columns": {"type": "array", "items": {"type": "string"}, "description": "Project these columns (query/join/export)"},
+                    "sort_by": {"type": "string", "description": "Result column to sort by (query)"},
+                    "ascending": {"type": "boolean", "description": "Sort ascending (default false)"},
+                    "top": {"type": "integer", "description": "Max result rows, 1-100 (default 20)"},
+                    "join_path": {"type": "string", "description": "Second local table to join with (join)"},
+                    "on": {"type": "string", "description": "Shared join key column (join)"},
+                    "left_on": {"type": "string", "description": "Left key when names differ (join)"},
+                    "right_on": {"type": "string", "description": "Right key when names differ (join)"},
+                    "how": {"type": "string", "enum": ["inner", "left", "right", "outer"], "description": "Join type (default inner)"},
+                    "join_sheet": {"type": "string", "description": "Excel sheet for the joined table (optional)"},
+                    "x": {"type": "string", "description": "Label column (chart bar/line)"},
+                    "y": {"type": "string", "description": "Numeric column (chart; the only column for hist)"},
+                    "chart_type": {"type": "string", "enum": ["bar", "line", "hist"], "description": "Chart kind (default bar)"},
+                    "title": {"type": "string", "description": "Chart title (optional)"},
+                    "format": {"type": "string", "enum": ["csv", "markdown"], "description": "Export format (default csv)"},
+                    "export_rows": {"type": "integer", "description": "Max rows to export, 1-1000 (default 200)"}
                 },
                 "required": ["path"]
             }

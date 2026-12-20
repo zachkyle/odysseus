@@ -47,6 +47,7 @@ NON_ADMIN_BLOCKED_TOOLS = BUILTIN_EMAIL_TOOLS | {
     "python",
     "manage_bg_jobs",
     "read_file",
+    "data_summary",
     "write_file",
     "edit_file",
     "apply_patch",
@@ -94,6 +95,7 @@ NON_ADMIN_BLOCKED_TOOLS = BUILTIN_EMAIL_TOOLS | {
 # (read_file, grep, glob, ls) instead of freestyle shell.
 PLAN_MODE_READONLY_TOOLS = {
     "read_file",
+    "data_summary",
     "grep",
     "glob",
     "ls",

@@ -658,7 +658,7 @@ export function initSidebarLayout(Storage, opts) {
       }
 
       try {
-        const mod = await import('./librarian.js?v=c4adb43b09');
+        const mod = await import('./librarian.js?v=15848eb166');
         if (mod.openLibrarian) mod.openLibrarian(chatContext);
       } catch (err) {
         console.error('Librarian open failed:', err);

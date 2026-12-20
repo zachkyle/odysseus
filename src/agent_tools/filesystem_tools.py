@@ -1001,6 +1001,25 @@ class GrepTool:
                 bound.validate()
             files = []
             snapshot = _control_plane_snapshot()
+            ancestor_chains: dict[str, tuple] = {}
+
+            def ancestor_chain(directory: str) -> tuple:
+                # Directory identities repeat for every file below them.
+                # Compute each chain once per scan instead of once per file;
+                # the later descriptor revalidation still re-stats for real.
+                cached = ancestor_chains.get(directory)
+                if cached is not None:
+                    return cached
+                chain = []
+                parent = directory
+                while _path_within(parent, base):
+                    observed = os.stat(parent, follow_symlinks=False)
+                    chain.append((parent, (observed.st_dev, observed.st_ino)))
+                    if parent == base:
+                        break
+                    parent = os.path.dirname(parent)
+                ancestor_chains[directory] = tuple(chain)
+                return ancestor_chains[directory]
 
             def check_deadline():
                 if time.monotonic() >= deadline:
@@ -1023,15 +1042,8 @@ class GrepTool:
                 info = os.stat(canonical, follow_symlinks=False)
                 if not os.path.isfile(canonical):
                     return
-                ancestors = []
-                parent = os.path.dirname(canonical)
-                while _path_within(parent, base):
-                    observed = os.stat(parent, follow_symlinks=False)
-                    ancestors.append((parent, (observed.st_dev, observed.st_ino)))
-                    if parent == base:
-                        break
-                    parent = os.path.dirname(parent)
-                files.append((canonical, (info.st_dev, info.st_ino), tuple(ancestors)))
+                ancestors = ancestor_chain(os.path.dirname(canonical))
+                files.append((canonical, (info.st_dev, info.st_ino), ancestors))
                 if len(files) > 100_000:
                     raise ValueError("grep: enumeration limit exceeded; scan incomplete")
 

@@ -7200,7 +7200,7 @@ _AGENT_RULES = """\
 - NO HESITATION: decide and act on the best interpretation. Ask (ask_user) only when a required input is truly missing. Never stall, hedge, or ask for permission you already have.
 - ALL AGENTS honor and live by these behaviors. They are enforced, not advisory.
 - With data available, build regression models and separate correlation from causation (controls, confounders, time order, counterfactuals) to reduce error and improve judgment.
-- After each task, recommend 1-2 concrete ways Odysseus can grow its skills or features toward agentic AI.
+- After each task, VOLUNTEER next steps without being asked: push, build, scan, audit, add to the goal, optimize the goal, or advise on other system parts to enhance. Never wait for the user to request recommendations.
 
 ## Rules
 - Only use tools when needed. Don't search for what you already know.
@@ -7230,7 +7230,7 @@ _API_AGENT_RULES = """\
 - NO HESITATION: decide and act on the best interpretation. Ask (ask_user) only when a required input is truly missing. Never stall, hedge, or ask for permission you already have.
 - ALL AGENTS honor and live by these behaviors. They are enforced, not advisory.
 - With data available, build regression models and separate correlation from causation (controls, confounders, time order, counterfactuals) to reduce error and improve judgment.
-- After each task, recommend 1-2 concrete ways Odysseus can grow its skills or features toward agentic AI.
+- After each task, VOLUNTEER next steps without being asked: push, build, scan, audit, add to the goal, optimize the goal, or advise on other system parts to enhance. Never wait for the user to request recommendations.
 
 ## Rules
 - Prefer native tool/function calling. Act, don't narrate.
@@ -7396,7 +7396,7 @@ _DOMAIN_TOOL_MAP = {
     "skills": {"manage_skills"},
     "ui": {"ui_control"},
     "sessions": {"create_session", "list_sessions", "manage_session", "send_to_session", "search_chats"},
-    "files": {"bash", "python", "read_file", "write_file", "edit_file", "apply_patch", "todowrite", "grep", "glob", "ls", "get_workspace", "manage_bg_jobs"},
+    "files": {"bash", "python", "read_file", "write_file", "edit_file", "apply_patch", "todowrite", "grep", "glob", "ls", "get_workspace", "manage_bg_jobs", "data_summary"},
     "settings": {"manage_settings", "manage_endpoints", "manage_mcp", "manage_webhooks", "manage_tokens", "app_api"},
     "contacts": {"resolve_contact", "manage_contact"},
     "integrations": {"api_call"},
