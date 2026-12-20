@@ -35,6 +35,9 @@ cd "$REPO" || exit 1
   echo "## Rule-adherence telemetry"
   "$PY" scripts/rule_audit_report.py --days 1 2>/dev/null | sed 's/^/    /' || echo "    no telemetry"
   echo
+  echo "## Tool servers"
+  timeout 600 "$PY" scripts/check_mcp_tools.py 2>/dev/null || echo "    check could not run"
+  echo
   echo "## Test suite (capped at 90 minutes)"
   timeout 5400 "$PY" -m pytest -q --maxfail=5 -p no:cacheprovider > /tmp/nightly-pytest.log 2>&1
   TEST_RC=$?
