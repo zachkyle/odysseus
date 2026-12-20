@@ -303,7 +303,76 @@ export const TOOL_ACTIONS = {
         createTask: true
       }
     }
+  },
+
+  "tool-job-apps-btn": {
+  "label": "Job Apps",
+  "skills": [
+    "agent",
+    "task-management",
+    "web",
+    "communication"
+  ],
+  "actions": {
+    "primary": {
+      "label": "Apply",
+      "icon": "\ud83d\udcbc",
+      "needsInput": true,
+      "inputPrompt": "Paste the job posting URL (a LinkedIn alert link or the company career site):",
+      "prompt": (chatlog, input) => `I want to apply to this job: ${input}
+
+Before you start, check what you need and ask me for each missing item in one short checklist:
+- the job posting URL (I gave it above)
+- company name and job title, if the page needs a login to read
+- login credentials, only if the site requires an account (I will paste them in chat)
+- whether to stop at the review screen or submit
+
+Then do this:
+1. Open the link and read the posting.
+2. Find the same role on the company career site.
+3. Prepare the tailored resume and cover letter by running this on the machine:
+   cd /home/opc/skynet/agents/browser-agent && npm start -- prepare --url "<career-site-url>"
+   If you cannot run commands, tell me the exact command to run.
+4. Show me the match score, the gaps, and the document paths.
+5. Fill the application form and stop before the final submit.
+6. Do not submit anything until I approve.`,
+      "useChatlog": false
+    },
+    "secondary": {
+      "label": "Run Now",
+      "icon": "\u25b6\ufe0f",
+      "prompt": "Run the Job Applications agent now using the existing scheduled task.",
+      "useChatlog": false,
+      "customAction": "runJobAppsAgent"
+    }
   }
+},
+
+  "tool-deleteme-btn": {
+  "label": "DeleteME",
+  "skills": [
+    "agent",
+    "web",
+    "security",
+    "task-management"
+  ],
+  "actions": {
+    "primary": {
+      "label": "Run Now",
+      "icon": "\ud83d\uddd1\ufe0f",
+      "prompt": "Run the Data Broker Opt-Out agent now: automate CCPA/GDPR opt-out requests to 10 major data brokers (Whitepages, Spokeo, BeenVerified, PeopleFinders, Intelius, MyLife, Radaris, TruePeopleSearch, FastPeopleSearch, FamilyTreeNow). The agent reads my details from its own private config on this host. Do not open, print or repeat that file.",
+      "useChatlog": false,
+      "customAction": "runDataBrokerOptoutAgent"
+    },
+    "secondary": {
+      "label": "Schedule",
+      "icon": "\u23f0",
+      "prompt": "Create scheduled task for weekly data broker opt-outs at 2AM UTC Sunday. Use manage_tasks action=create with: prompt=\"Run the Data Broker Opt-Out agent: automate CCPA/GDPR opt-out requests to 10 major data brokers.\", schedule=\"0 2 * * 0\", task_type=\"action\", action=\"run_local\", prompt=\"cd /home/opc/skynet/agents/browser-agent && npm start -- optout\". Include skills: agent, web, security, task-management.",
+      "useChatlog": false,
+      "createTask": true
+    }
+  }
+},
 };
 
 /**
@@ -388,9 +457,50 @@ export async function executeToolAction(toolId, actionType, customInput = null) 
       // Workspace dropdown is handled by CSS/HTML
       const dropdown = document.getElementById('workspace-dropdown-menu');
       if (dropdown) dropdown.style.display = dropdown.style.display === 'block' ? 'none' : 'block';
+    } else if (action.customAction === 'runJobAppsAgent') {
+      const JOB_TASK_ID = '7582025b-dd00-4877-91bd-a8fc76c5b766';
+      const jobResp = await fetch('/api/tasks/' + encodeURIComponent(JOB_TASK_ID) + '/run', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' }
+      });
+      const jobData = await jobResp.json().catch(() => ({}));
+      if (jobResp.ok) {
+        alert('Job Applications agent started');
+      } else if (jobResp.status === 404) {
+        alert('Job Applications task not found. Open the Tasks panel once, then retry.');
+      } else if (jobResp.status === 409) {
+        alert('Job Applications agent is already running');
+      } else {
+        alert('Failed to start: ' + (jobData.detail || jobData.message || jobData.error || ('HTTP ' + jobResp.status)));
+      }
+    } else if (action.customAction === 'runDataBrokerOptoutAgent') {
+      const OPTOUT_TASK_ID = '9f6015b9-9215-483b-8dcb-8d59e6f4592e';
+      const optResp = await fetch('/api/tasks/' + encodeURIComponent(OPTOUT_TASK_ID) + '/run', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' }
+      });
+      const optData = await optResp.json().catch(() => ({}));
+      if (optResp.ok) {
+        alert('Data Broker Opt-Out agent started');
+      } else if (optResp.status === 404) {
+        alert('Data Broker Opt-Out task not found. Open the Tasks panel once, then retry.');
+      } else if (optResp.status === 409) {
+        alert('Data Broker Opt-Out agent is already running');
+      } else {
+        alert('Failed to start: ' + (optData.detail || optData.message || optData.error || ('HTTP ' + optResp.status)));
+      }
     }
+    // Clear the "Processing…" badge; these custom actions do not stream to chat.
+    const itemEl = document.getElementById(toolId);
+    if (itemEl) {
+      itemEl.dataset.processing = '0';
+      itemEl.classList.remove('processing');
+    }
+    const badgeEl = document.getElementById(toolId + '-status');
+    if (badgeEl) { badgeEl.style.display = 'none'; badgeEl.textContent = 'Processing…'; }
     return;
   }
+
 
   // Get chatlog if needed
   let chatlog = '';
@@ -404,7 +514,8 @@ export async function executeToolAction(toolId, actionType, customInput = null) 
     prompt = action.prompt(chatlog, customInput);
   } else if (action.needsInput && !customInput) {
     // Prompt user for input
-    const input = prompt(`${config.label} - ${action.label}\n\nEnter target (ticker, domain, topic, system, etc.):`);
+    const question = action.inputPrompt || 'Enter target (ticker, domain, topic, system, etc.):';
+    const input = prompt(`${config.label} - ${action.label}\n\n${question}`);
     if (!input || input.trim() === '') return;
     prompt = action.prompt(chatlog, input.trim());
   } else {

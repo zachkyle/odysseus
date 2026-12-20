@@ -292,7 +292,7 @@ async function _runHedgeFundDaily() {
 
   try {
     // Use the tool-actions system to execute the hedge-fund-daily skill
-    const { executeToolAction } = await import('./tool-actions.js?v=0a23210eaa');
+    const { executeToolAction } = await import('./tool-actions.js?v=a868e7e5b2');
     await executeToolAction('tool-daily-report-btn', 'primary');
     
     // Refresh after a delay to show new predictions
