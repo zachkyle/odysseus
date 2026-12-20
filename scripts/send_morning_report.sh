@@ -9,7 +9,7 @@ NTFY_URL="http://127.0.0.1:8091/odysseus"
 MSG=""
 if [ -r "$NIGHTLY" ]; then
   # Section verdict lines only (PASS/FAIL/TIMEOUT + counts), max ~1200 chars
-  MSG+="$(grep -E '^(# |## |PASS|FAIL|TIMEOUT)' "$NIGHTLY" | head -20 | tr '\n' ' ' | cut -c1-1200)"
+  MSG+="$(grep -E '^(# |## |PASS|FAIL|TIMEOUT|[0-9]+ of [0-9]+ tool servers)' "$NIGHTLY" | head -20 | tr '\n' ' ' | cut -c1-1200)"
 else
   MSG+="Nightly checks: no report found. "
 fi
