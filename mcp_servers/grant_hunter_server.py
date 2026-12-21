@@ -8,6 +8,8 @@ MCP Server for grant hunting automation:
 - Extract requirements checklists
 - Auto-fill standard forms (SF-424, etc.)
 - Track grant applications
+- Search the nightly ranked list of contract bids, SBIR/STTR topics and grants
+- Read the government contracts handover note
 """
 
 import asyncio
@@ -31,6 +33,11 @@ BROWSER_PROFILE_DIR = os.path.join(
 BROWSER_EXECUTABLE = os.environ.get("ODYSSEUS_BROWSER_EXECUTABLE", "/opt/google/chrome/chrome")
 GRANTS_DOWNLOAD_DIR = Path(os.environ.get("GRANTS_DOWNLOAD_DIR", "/home/opc/odysseus/data/grants"))
 
+# Written nightly by ~/scripts/grants_finder.py (Grants.gov, DoD SBIR/STTR, SAM.gov)
+GOV_OPPORTUNITIES_FILE = Path(os.environ.get("GOV_OPPORTUNITIES_FILE", "/home/opc/skynet/grants/latest.json"))
+GOV_HANDOVER_FILE = Path(os.environ.get(
+    "GOV_HANDOVER_FILE", "/home/opc/obsidian-git-staging/Infrastructure/Skynet/Gov contracts handover.md"))
+
 GRANTS_DOWNLOAD_DIR.mkdir(parents=True, exist_ok=True)
 
 # Grant application tracking
@@ -39,6 +46,28 @@ grant_applications: List[Dict] = []
 @server.list_tools()
 async def list_tools() -> List[Tool]:
     return [
+        Tool(
+            name="search_gov_opportunities",
+            description="Search the saved list of US government opportunities ranked for Zach: SAM.gov contract bids, "
+                        "DARPA BAAs, DoD SBIR/STTR topics and Grants.gov grants. Read-only and uses no API quota. "
+                        "Use it first for contracts, bids, SBIR/STTR or 'what should I apply for'.",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "keywords": {"type": "array", "items": {"type": "string"}, "description": "Match any of these words in the title, agency or ID"},
+                    "source": {"type": "string", "enum": ["all", "SAM.gov", "DoD SBIR/STTR", "Grants.gov", "DARPA"], "default": "all"},
+                    "deadline_before": {"type": "string", "description": "Deadline on or before (YYYY-MM-DD)"},
+                    "min_score": {"type": "number", "description": "Lowest fit score to include"},
+                    "new_within_days": {"type": "integer", "description": "Only items the nightly scan first found in the last N days"},
+                    "limit": {"type": "integer", "description": "Maximum results", "default": 15},
+                },
+            },
+        ),
+        Tool(
+            name="read_gov_contracts_handover",
+            description="Read Zach's government contracts handover note: ground rules, top target, solicitation rules and next steps. Read-only.",
+            inputSchema={"type": "object", "properties": {}},
+        ),
         Tool(
             name="search_grants_gov",
             description="Search grants.gov with comprehensive filters",
@@ -166,7 +195,11 @@ async def list_tools() -> List[Tool]:
 @server.call_tool()
 async def call_tool(name: str, arguments: Dict[str, Any]) -> List[TextContent]:
     try:
-        if name == "search_grants_gov":
+        if name == "search_gov_opportunities":
+            return await _search_gov_opportunities(arguments)
+        elif name == "read_gov_contracts_handover":
+            return await _read_gov_contracts_handover()
+        elif name == "search_grants_gov":
             return await _search_grants_gov(arguments)
         elif name == "get_grant_details":
             return await _get_grant_details(arguments)
@@ -216,6 +249,82 @@ async def human_scroll(page, direction="down", steps=3):
         else:
             await page.mouse.wheel(0, random.randint(-800, -300))
         await asyncio.sleep(random.uniform(0.3, 0.8))
+
+# ============================================================
+# SAVED GOVERNMENT OPPORTUNITIES (contracts, SBIR/STTR, grants)
+# ============================================================
+
+def _opportunity_date(value):
+    value = (value or "").strip()
+    for fmt, size in (("%Y-%m-%d", 10), ("%m/%d/%Y", 10), ("%b %d, %Y", 12)):
+        try:
+            return datetime.strptime(value[:size].strip(), fmt).date()
+        except ValueError:
+            continue
+    return None
+
+
+async def _search_gov_opportunities(args: Dict) -> List[TextContent]:
+    if not GOV_OPPORTUNITIES_FILE.exists():
+        return [TextContent(type="text", text=f"No saved list at {GOV_OPPORTUNITIES_FILE}. Run ~/scripts/grants_finder.py first.")]
+    saved = json.loads(GOV_OPPORTUNITIES_FILE.read_text())
+    today = datetime.now().date()
+    words = [w.lower() for w in args.get("keywords") or [] if w.strip()]
+    source = args.get("source") or "all"
+    before = datetime.strptime(args["deadline_before"], "%Y-%m-%d").date() if args.get("deadline_before") else None
+    limit = max(1, min(int(args.get("limit") or 15), 100))
+    new_since = (today - timedelta(days=int(args["new_within_days"]))).isoformat() if args.get("new_within_days") is not None else None
+
+    by_source: Dict[str, int] = {}
+    matches = []
+    for item in saved.get("items", []):
+        by_source[item.get("source")] = by_source.get(item.get("source"), 0) + 1
+        text = " ".join(str(item.get(k) or "") for k in ("title", "agency", "id", "program")).lower()
+        closes = _opportunity_date(item.get("close"))
+        if closes and closes < today:
+            continue
+        if source == "DARPA":
+            if "darpa" not in text and "defense advanced research" not in text:
+                continue
+        elif source != "all" and item.get("source") != source:
+            continue
+        # Whole words, so "ai" does not match "maintenance"
+        if words and not any(re.search(r"(?<!\w)" + re.escape(w) + r"(?!\w)", text) for w in words):
+            continue
+        if before and (not closes or closes > before):
+            continue
+        if args.get("min_score") is not None and (item.get("score") or 0) < args["min_score"]:
+            continue
+        if new_since and (item.get("first_seen") or "") < new_since:
+            continue
+        matches.append({**item, "close": closes.isoformat() if closes else None,
+                        "days_left": (closes - today).days if closes else None})
+
+    result = {
+        "list_generated": saved.get("generated"),
+        "saved_by_source": by_source,
+        "matches": len(matches),
+        "results": matches[:limit],
+        "note": "Screening list only. Check deadlines, set-asides and eligibility on the official page. Never submit for Zach.",
+    }
+    warnings = []
+    if not by_source.get("SAM.gov"):
+        warnings.append("The saved list has no SAM.gov contract bids; none may match, or SAM.gov did not answer.")
+    if saved.get("errors"):
+        warnings.append("Some requests failed in the last scan, so these sources may be incomplete or older: " + ", ".join(saved["errors"]))
+    generated = _opportunity_date(saved.get("generated"))
+    if generated and (today - generated).days > 2:
+        warnings.append(f"The nightly scan last finished on {generated}; the list may be out of date.")
+    if warnings:
+        result["warnings"] = warnings
+    return [TextContent(type="text", text=json.dumps(result, indent=2))]
+
+
+async def _read_gov_contracts_handover() -> List[TextContent]:
+    if not GOV_HANDOVER_FILE.exists():
+        return [TextContent(type="text", text=f"Handover note not found: {GOV_HANDOVER_FILE}")]
+    return [TextContent(type="text", text=GOV_HANDOVER_FILE.read_text(encoding="utf-8"))]
+
 
 # ============================================================
 # GRANTS.GOV SEARCH
