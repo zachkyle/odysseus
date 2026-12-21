@@ -9840,13 +9840,25 @@ def _tui_local_execution_allowlist(text: str) -> Set[str]:
     return allowed
 
 
+def _chat_failed_round_limit() -> int:
+    """Failed tool rounds allowed in chat and tasks before the agent must answer.
+
+    Two was too few: the model was told to give up before it could change
+    approach. Configurable with the agent_failed_round_limit setting (2..8).
+    """
+    try:
+        return max(2, min(int(get_setting("agent_failed_round_limit", 5)), 8))
+    except (TypeError, ValueError):
+        return 5
+
+
 def _failed_tool_round_limit(
     client_runtime_context: Optional[Dict[str, Any]],
 ) -> int:
     """Allow autonomous terminal agents enough rounds to correct tool errors."""
 
     if not isinstance(client_runtime_context, dict):
-        return 2
+        return _chat_failed_round_limit()
     terminal_agent = bool(
         client_runtime_context.get("terminal_agent")
         or client_runtime_context.get("terminalAgent")
@@ -9854,7 +9866,7 @@ def _failed_tool_round_limit(
         == "terminal-agent"
     )
     if not terminal_agent:
-        return 2
+        return _chat_failed_round_limit()
     requested = client_runtime_context.get("failed_tool_round_limit", 5)
     try:
         return max(3, min(int(requested), 8))
@@ -37637,6 +37649,20 @@ async def stream_agent_loop(
                     "Six artifact mutation attempts have failed in this request. "
                     "Stop using tools and give a concise, truthful final answer "
                     "with the last concrete failure. Do not claim the artifact exists."
+                ),
+            })
+        if (
+            2 <= _failed_tool_rounds < _failed_round_limit
+            and not _force_answer
+        ):
+            messages.append({
+                "role": "system",
+                "content": (
+                    "The last tool rounds failed. Do not repeat the same call. Read the "
+                    "error, then change approach: correct the arguments, use a different "
+                    "tool for the same goal (for example web_fetch or web_search instead of "
+                    "the browser, python instead of bash), or look up how to do it. Report "
+                    "a blocker only after a different approach has also failed."
                 ),
             })
         if _failed_tool_rounds >= _failed_round_limit and not _force_answer:
