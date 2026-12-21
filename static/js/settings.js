@@ -4832,6 +4832,13 @@ async function initUnifiedIntegrations() {
           try {
             const r = await fetch(`/api/mcp/servers/${srv.id}/reconnect`, { method: 'POST', credentials: 'same-origin' });
             const d = await r.json();
+            if (!d.connected && d.auth_url) {
+              // The server needs a sign-in. A link the user clicks is not blocked as a pop-up.
+              _showMcpPasteback(srv.id);
+              msg.insertAdjacentHTML('afterbegin', '<a class="admin-btn-sm" href="' + String(d.auth_url).replace(/"/g, '&quot;') + '" target="_blank" rel="noopener">Sign in</a><br>');
+              _handleMcpAuth(srv.id, null);
+              return;
+            }
             msg.textContent = d.connected ? `Connected (${d.tool_count} tools)` : `Failed: ${d.error || 'unknown'}`;
             await renderList();
             showMcpForm(editId); // refresh this view

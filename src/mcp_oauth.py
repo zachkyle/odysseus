@@ -288,6 +288,20 @@ async def _ensure_fresh_tokens_locked(server_id: str, url: str, storage: Optiona
     return False
 
 
+# Some authorization servers (Graphify, since December 2026) register only loopback
+# redirect URIs. For those hosts use the loopback callback; the user finishes with the
+# paste-back box. Other servers keep REDIRECT_URI, so their registrations stay valid.
+_LOOPBACK_HOSTS = {h.strip().lower() for h in os.environ.get(
+    "OAUTH_LOOPBACK_HOSTS", "api.graphify.com").split(",") if h.strip()}
+
+
+def redirect_uri_for(url: str) -> str:
+    host = (urlparse(url).hostname or "").lower()
+    if host in _LOOPBACK_HOSTS:
+        return f"http://localhost:{os.environ.get('APP_PORT', '7011')}/api/mcp/oauth/callback"
+    return REDIRECT_URI
+
+
 def build_provider(server_id: str, url: str, on_redirect=None):
     """Construct an OAuthClientProvider that drives the browser flow via the
     Odysseus callback route.
@@ -302,7 +316,7 @@ def build_provider(server_id: str, url: str, on_redirect=None):
 
     client_metadata = OAuthClientMetadata(
         client_name="Odysseus",
-        redirect_uris=[REDIRECT_URI],
+        redirect_uris=[redirect_uri_for(url)],
         grant_types=["authorization_code", "refresh_token"],
         response_types=["code"],
         # Leave scope unset: the SDK applies the MCP scope-selection strategy and

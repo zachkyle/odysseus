@@ -2901,6 +2901,11 @@ async function loadMcpServers() {
         try {
           const res = await fetch(`/api/mcp/servers/${btn.dataset.admMcpReconnect}/reconnect`, { method: 'POST', credentials: 'same-origin' });
           const data = await res.json();
+          if (!data.connected && data.auth_url) {
+            msg.innerHTML = 'Sign-in needed: <a href="' + String(data.auth_url).replace(/"/g, '&quot;') + '" target="_blank" rel="noopener">open the sign-in page</a>, then press Reconnect again.';
+            msg.className = '';
+            return;
+          }
           msg.textContent = data.connected ? `Reconnected (${data.tool_count} tools)` : `Failed: ${data.error || 'unknown'}`;
           msg.className = data.connected ? 'admin-success' : 'admin-error';
           loadMcpServers();
