@@ -78,5 +78,5 @@ def test_no_feed_returns_none(monkeypatch):
 def test_private_addresses_are_never_fetched():
     async def go():
         return [await jf._is_public(u) for u in
-                ("http://127.0.0.1:7011/", "http://100.64.149.32/", "http://192.168.1.1/", "file:///etc/passwd")]
+                ("http://127.0.0.1:7011/", "http://100.64.0.1/", "http://192.168.1.1/", "file:///etc/passwd")]
     assert asyncio.run(go()) == [False] * 4

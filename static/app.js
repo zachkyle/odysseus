@@ -1580,10 +1580,10 @@ function initializeEventListeners() {
 
   function openJarvisHud() {
     const host = window.location.hostname;
-    const onJarvisHost = host.endsWith('.ts.net') || host === '100.64.149.32';
+    const onJarvisHost = host.endsWith('.ts.net');
     const url = onJarvisHost
       ? '/jarvis'
-      : 'https://prototype-instance.tail44acb4.ts.net/jarvis';
+      : (window.ODYSSEUS_JARVIS_URL || '/jarvis');
     window.open(url, '_blank', 'noopener');
   }
   const toolJarvisBtn = el('tool-jarvis-btn');
@@ -1591,10 +1591,10 @@ function initializeEventListeners() {
 
   function openJarvisPhone() {
     const host = window.location.hostname;
-    const onJarvisHost = host.endsWith('.ts.net') || host === '100.64.149.32';
+    const onJarvisHost = host.endsWith('.ts.net');
     const url = onJarvisHost
       ? '/jarvis#phone'
-      : 'https://prototype-instance.tail44acb4.ts.net/jarvis#phone';
+      : (window.ODYSSEUS_JARVIS_URL || '/jarvis') + '#phone';
     window.open(url, '_blank', 'noopener');
   }
   const toolPhoneBtn = el('tool-phone-btn');
@@ -1617,7 +1617,7 @@ function initializeEventListeners() {
           <button class="modal-close" id="myyt-close" type="button">&times;</button>
         </div>
         <div class="modal-body">
-          <iframe id="myyt-frame" title="Videos - ad-free YouTube viewer" src="https://prototype-instance.tail44acb4.ts.net:9000/" referrerpolicy="no-referrer" allow="autoplay; fullscreen; encrypted-media"></iframe>
+          <iframe id="myyt-frame" title="Videos - ad-free YouTube viewer" src="${'https://' + location.hostname + ':9000/'}" referrerpolicy="no-referrer" allow="autoplay; fullscreen; encrypted-media"></iframe>
         </div>
       </div>
     `;
