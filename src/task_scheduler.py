@@ -2324,8 +2324,19 @@ class TaskScheduler:
         return True  # too deep, treat as cycle
 
     def _resolve_defaults(self, db, owner):
-        """Find the first available endpoint + model from an existing session."""
+        """Find the endpoint + model for a task that has none of its own.
+
+        Prefer the configured Background Tasks / default model from settings;
+        only fall back to the most recent session's model when nothing is set.
+        """
         from core.database import Session as DbSession
+        try:
+            from src.task_endpoint import resolve_task_endpoint
+            _url, _model, _hdrs = resolve_task_endpoint(owner=owner)
+            if _url and _model:
+                return _url, _model
+        except Exception as _e:
+            logger.warning(f"Task default resolve from settings failed: {_e}")
         try:
             recent = db.query(DbSession).filter(
                 DbSession.endpoint_url.isnot(None),
