@@ -34264,10 +34264,11 @@ async def stream_agent_loop(
                     "error": _failure_text[:600],
                 }
                 logger.info(
-                    "[agent] recorded failed call %s in round %s at mutation epoch %s",
+                    "[agent] recorded failed call %s in round %s at mutation epoch %s: %s",
                     _call_signature,
                     round_num,
                     _workspace_mutation_epoch,
+                    str(_failure_text or "")[:200].replace("\n", " "),
                 )
             run_security.observe_tool_result(block.tool_type, result, block.content)
             if (
