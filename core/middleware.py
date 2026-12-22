@@ -281,7 +281,18 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
                 "img-src 'self' data: blob: https:; "
                 "media-src 'self' blob:; "
                 "connect-src 'self'; "
-                f"frame-src 'self' {osiris_proxy_origin(request)} {opensky_viewer_origin(request)}; "
+                f"frame-src 'self' {osiris_proxy_origin(request)} {opensky_viewer_origin(request)}{_videos_frame_origin(request)}; "
                 "frame-ancestors 'none'"
             )
         return response
+
+
+def _videos_frame_origin(request) -> str:
+    """Origin of the Videos viewer (my-yt behind Caddy on :9000), tailnet host only."""
+    try:
+        host = (request.url.hostname or "").lower()
+    except Exception:
+        return ""
+    if host.endswith(".ts.net"):
+        return f" https://{host}:9000"
+    return ""
