@@ -37,8 +37,8 @@ import { UI_VIS_DEFAULT_OFF, resolveVisibility } from './js/ui_visibility.js?v=c
 import tasksModule from './js/tasks.js?v=00f034c897';
 import calendarModule from './js/calendar.js?v=2b421f0e51';
 import notesModule from './js/notes.js?v=f63c0ba925';
-import adminModule from './js/admin.js?v=2a6a9a74bd';
-import settingsModule from './js/settings.js?v=4876008f69';
+import adminModule from './js/admin.js?v=b30c2670e9';
+import settingsModule from './js/settings.js?v=160cefd030';
 // Eagerly bind unified minimize/restore behavior across all tool modals.
 import './js/modalManager.js';
 import './js/chipScroll.js?v=3ad945ebf9';

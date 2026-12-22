@@ -3,7 +3,7 @@
 
 import { providerLogo, providerLabel } from './providers.js';
 import uiModule from './ui.js?v=f280bcecdc';
-import settingsModule from './settings.js?v=4876008f69';
+import settingsModule from './settings.js?v=160cefd030';
 import { sortModelObjects } from './modelSort.js';
 import spinnerModule from './spinner.js';
 

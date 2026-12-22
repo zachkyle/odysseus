@@ -9,7 +9,7 @@
 import spinnerModule from '../spinner.js';
 import { styledConfirm, showToast, emptyStateIcon } from '../ui.js?v=f280bcecdc';
 import { folderDisplayName, sortedFolders } from '../emailInbox.js?v=1dffbf9e33';
-import settingsModule from '../settings.js?v=4876008f69';
+import settingsModule from '../settings.js?v=160cefd030';
 import * as Modals from '../modalManager.js';
 import { makeWindowDraggable } from '../windowDrag.js';
 import {

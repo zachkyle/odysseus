@@ -28,7 +28,7 @@ CALLS = {
     "ghmcp01": ("get_me", {}),
     "markitdown01": ("convert_to_markdown", {"uri": "https://example.com"}),
     "espo01": ("health_check", {}),
-    "apmcp01": ("ap_list_flows", {}),
+    # apmcp01 (Activepieces): every tool needs a project chosen first, so listing its tools is the check.
     "osiris01": ("osiris_feed", {"kind": "earthquakes"}),
     "opensky01": ("opensky_status", {}),
     "b0196a36": ("opencode_system_status", {"target": "oracle"}),
